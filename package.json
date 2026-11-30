@@ -13,5 +13,8 @@
   "private": true,
   "dependencies": {
     "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
   }
 }

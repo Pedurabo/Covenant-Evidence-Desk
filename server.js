@@ -174,6 +174,71 @@ if (process.argv.includes('--test')) {
 
     if (request.headers.host !== host) return send(403, { error: 'Use the local app address.' });
     try {
+      if (
+        request.method === 'GET' &&
+        request.url.startsWith('/pdfjs/')
+      ) {
+        const asset = request.url.slice('/pdfjs/'.length);
+
+        const approvedModules = new Set([
+          'build/pdf.mjs',
+          'build/pdf.worker.mjs'
+        ]);
+
+        const approvedResource =
+          /^(cmaps|standard_fonts|wasm|iccs)\/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/
+            .test(asset);
+
+        if (
+          !approvedModules.has(asset) &&
+          !approvedResource
+        ) {
+          return send(404, {
+            error: 'Unknown PDF.js asset.'
+          });
+        }
+
+        const assetPath = join(
+          __dirname,
+          'node_modules',
+          'pdfjs-dist',
+          asset
+        );
+
+        let bytes;
+
+        try {
+          bytes = readFileSync(assetPath);
+        } catch {
+          return send(404, {
+            error: 'PDF.js asset unavailable.'
+          });
+        }
+
+        const contentTypes = {
+          mjs: 'text/javascript; charset=utf-8',
+          wasm: 'application/wasm',
+          bcmap: 'application/octet-stream',
+          pfb: 'application/octet-stream',
+          ttf: 'font/ttf',
+          otf: 'font/otf',
+          icc: 'application/octet-stream'
+        };
+
+        const extension = asset.split('.').pop();
+
+        response.writeHead(200, {
+          'Content-Type':
+            contentTypes[extension] ||
+            'application/octet-stream',
+          'Content-Length': bytes.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        });
+
+        return response.end(bytes);
+      }
+
       if (request.method === 'GET' && request.url === '/') {
         return send(200, readFileSync(pagePath, 'utf8'), 'text/html; charset=utf-8');
       }

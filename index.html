@@ -15,6 +15,62 @@ label{display:block;font-weight:650;margin:12px 0 6px}textarea{width:100%;min-he
 blockquote{margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 small{color:#496477}#feedback{margin-top:12px}.blocked{color:#943b23}
 button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #008775;outline-offset:2px}
+.register-scroll{overflow-x:auto}
+.register-table{width:100%;border-collapse:collapse;font-size:.88rem}
+.register-table th,.register-table td{padding:12px 10px;text-align:left;border-bottom:1px solid #d5e1e8;vertical-align:top}
+.register-table th{background:#edf3f6;color:#365266;white-space:nowrap}
+.register-table td:first-child{min-width:180px;overflow-wrap:anywhere}
+.fingerprint{font:12px monospace;overflow-wrap:anywhere;max-width:250px}
+.status-complete{color:#006455;font-weight:650}
+.status-partial{color:#946200;font-weight:650}
+.status-unreadable{color:#943b23;font-weight:650}
+.register-description{color:#496477;font-size:.9rem}
+#pdf-feedback{margin:12px 0}
+.pdf-page-details{font-size:.8rem;color:#496477}
+.pdf-viewer[hidden]{display:none}
+.pdf-viewer{margin-top:18px;border:1px solid #d5e1e8;border-radius:10px;overflow:hidden}
+.pdf-viewer-header{padding:16px;background:#edf3f6}
+.pdf-viewer-header h3{margin:0 0 8px}
+.pdf-viewer-header p{margin:6px 0;overflow-wrap:anywhere}
+.pdf-viewer-frame{display:block;width:100%;height:72vh;min-height:480px;border:0;background:#f1f5f9}
+.pdf-viewer-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
+.pdf-viewer-actions a{color:#006455;font-weight:600}
+.pdf-open-button{margin-top:10px;font-size:.85rem}
+.pdf-canvas-toolbar{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  padding:12px;
+  background:#edf3f6;
+  border-top:1px solid #d5e1e8
+}
+.pdf-canvas-toolbar input{
+  width:70px;
+  padding:8px;
+  text-align:center
+}
+.pdf-canvas-workspace{
+  height:70vh;
+  min-height:420px;
+  overflow:auto;
+  background:#dce3e8;
+  padding:24px;
+  text-align:center
+}
+#pdf-page-canvas{
+  display:block;
+  margin:0 auto;
+  background:white;
+  box-shadow:0 3px 14px #0002
+}
+#pdf-page-canvas[hidden]{display:none}
+#pdf-render-status{
+  padding:12px;
+  margin:0;
+  background:#f5f8fa;
+  font-size:.88rem
+}
 </style>
 <header>
   <h1>Covenant Evidence Desk</h1>
@@ -35,6 +91,97 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
     </div>
     <p id="feedback" role="status"></p>
   </section>
+  <section aria-labelledby="pdf-register-heading">
+    <h2 id="pdf-register-heading">PDF document register</h2>
+    <p class="register-description">
+      Import original agreements and amendments.
+      Documents are identified by their SHA-256 fingerprints.
+    </p>
+
+    <label for="pdf-files">Original PDF documents</label>
+    <input id="pdf-files" type="file"
+      accept=".pdf,application/pdf" multiple>
+
+    <div class="actions" style="margin-top:14px">
+      <button id="pdf-import" class="primary">Import PDFs</button>
+      <button id="pdf-refresh">Refresh register</button>
+    </div>
+
+    <p id="pdf-feedback" role="status"></p>
+    <p id="pdf-summary" class="register-description"></p>
+
+    <div class="register-scroll">
+      <table class="register-table">
+        <thead>
+          <tr>
+            <th>Document</th>
+            <th>SHA-256 fingerprint</th>
+            <th>Pages</th>
+            <th>Extraction status</th>
+            <th>Evidence gaps</th>
+          </tr>
+        </thead>
+        <tbody id="pdf-register-body"></tbody>
+      </table>
+    </div>
+
+    <div id="pdf-viewer" class="pdf-viewer" hidden>
+      <div class="pdf-viewer-header">
+        <h3>Original PDF evidence</h3>
+        <p id="pdf-viewer-name"></p>
+        <p id="pdf-viewer-fingerprint" class="fingerprint"></p>
+        <p id="pdf-viewer-details"></p>
+
+        <div class="pdf-viewer-actions">
+          <a id="pdf-viewer-external"
+             target="_blank"
+             rel="noopener noreferrer">
+            Open original in new tab
+          </a>
+          <button id="pdf-viewer-close" type="button">
+            Close viewer
+          </button>
+        </div>
+      </div>
+
+      <div class="pdf-canvas-toolbar">
+        <button id="pdf-prev" type="button">Previous</button>
+
+        <label for="pdf-page-number">Page</label>
+
+        <input id="pdf-page-number"
+          type="number" min="1" value="1" step="1">
+
+        <span id="pdf-page-total">of 0</span>
+
+        <button id="pdf-next" type="button">Next</button>
+
+        <button id="pdf-zoom-out" type="button">-</button>
+
+        <span id="pdf-zoom-label">100%</span>
+
+        <button id="pdf-zoom-in" type="button">+</button>
+
+        <button id="pdf-zoom-reset" type="button">Reset zoom</button>
+      </div>
+
+      <div class="pdf-canvas-workspace">
+        <canvas id="pdf-page-canvas"
+          aria-label="Rendered original PDF page"
+          hidden></canvas>
+      </div>
+
+      <p id="pdf-render-status" role="status">
+        Select a PDF document.
+      </p>
+    </div>
+
+    <small>
+      Imported PDFs are retained in the current server session.
+      PDF-backed obligation review is not enabled yet.
+    </small>
+  </section>
+
   <div id="results" aria-label="Obligation review"></div>
 </main>
 <script>
@@ -174,6 +321,624 @@ $('review').onclick = () => run(async () => {
   $('feedback').textContent = `${results.length} obligations checked.`;
 });
 
+let pdfBusy = false;
+let activePdfDocumentId = null;
+let activePdfRecord = null;
+let pdfLibraryPromise = null;
+let pdfLoadingTask = null;
+let pdfDocument = null;
+let pdfRenderTask = null;
+let pdfPageNumber = 1;
+let pdfZoom = 1;
+let pdfGeneration = 0;
+let pdfRendering = false;
+
+function loadPdfLibrary() {
+  if (!pdfLibraryPromise) {
+    pdfLibraryPromise = import('/pdfjs/build/pdf.mjs')
+      .then(library => {
+        library.GlobalWorkerOptions.workerSrc =
+          '/pdfjs/build/pdf.worker.mjs';
+
+        return library;
+      })
+      .catch(error => {
+        pdfLibraryPromise = null;
+        throw error;
+      });
+  }
+
+  return pdfLibraryPromise;
+}
+
+function updatePdfControls() {
+  const count = pdfDocument?.numPages || 0;
+  const disabled = !pdfDocument || pdfRendering;
+
+  $('pdf-page-number').value = pdfPageNumber;
+  $('pdf-page-number').max = count || 1;
+  $('pdf-page-total').textContent = `of ${count}`;
+
+  $('pdf-zoom-label').textContent =
+    `${Math.round(pdfZoom * 100)}%`;
+
+  $('pdf-prev').disabled =
+    disabled || pdfPageNumber <= 1;
+
+  $('pdf-next').disabled =
+    disabled || pdfPageNumber >= count;
+
+  $('pdf-page-number').disabled = disabled;
+
+  $('pdf-zoom-out').disabled =
+    disabled || pdfZoom <= 0.5;
+
+  $('pdf-zoom-in').disabled =
+    disabled || pdfZoom >= 2;
+
+  $('pdf-zoom-reset').disabled = disabled;
+}
+
+async function releasePdfResources() {
+  const renderTask = pdfRenderTask;
+  const loadingTask = pdfLoadingTask;
+
+  pdfRenderTask = null;
+  pdfLoadingTask = null;
+  pdfDocument = null;
+
+  if (renderTask) {
+    renderTask.cancel();
+
+    try {
+      await renderTask.promise;
+    } catch {
+      // Cancelled render.
+    }
+  }
+
+  if (loadingTask) {
+    try {
+      await loadingTask.destroy();
+    } catch {
+      // Resources already released.
+    }
+  }
+}
+
+async function renderOriginalPage(number) {
+  if (!pdfDocument || pdfRendering) return;
+
+  if (
+    !Number.isInteger(number) ||
+    number < 1 ||
+    number > pdfDocument.numPages
+  ) {
+    updatePdfControls();
+    return;
+  }
+
+  const generation = pdfGeneration;
+  const document = pdfDocument;
+
+  pdfRendering = true;
+  pdfPageNumber = number;
+
+  updatePdfControls();
+
+  const canvas = $('pdf-page-canvas');
+
+  canvas.hidden = true;
+
+  $('pdf-render-status').textContent =
+    `Rendering page ${number}...`;
+
+  try {
+    const page = await document.getPage(number);
+
+    if (generation !== pdfGeneration) return;
+
+    const viewport = page.getViewport({
+      scale: pdfZoom
+    });
+
+    const outputScale = Math.min(
+      window.devicePixelRatio || 1,
+      2
+    );
+
+    const width = Math.ceil(
+      viewport.width * outputScale
+    );
+
+    const height = Math.ceil(
+      viewport.height * outputScale
+    );
+
+    if (
+      width > 8192 ||
+      height > 8192 ||
+      width * height > 16000000
+    ) {
+      throw Error(
+        'Page exceeds the rendering limit. Reduce zoom.'
+      );
+    }
+
+    canvas.width = width;
+    canvas.height = height;
+
+    canvas.style.width = `${viewport.width}px`;
+    canvas.style.height = `${viewport.height}px`;
+
+    const context = canvas.getContext('2d', {
+      alpha: false
+    });
+
+    if (!context) {
+      throw Error('Canvas rendering is unavailable.');
+    }
+
+    const task = page.render({
+      canvas,
+      canvasContext: context,
+      viewport,
+      transform: outputScale === 1
+        ? null
+        : [outputScale, 0, 0, outputScale, 0, 0]
+    });
+
+    pdfRenderTask = task;
+
+    await task.promise;
+
+    if (generation !== pdfGeneration) return;
+
+    canvas.hidden = false;
+
+    const evidence = activePdfRecord.pages.find(
+      item => item.page === number
+    );
+
+    const labels = {
+      EXTRACTED: 'Extracted evidence available',
+      NO_EXTRACTABLE_TEXT: 'No extractable text',
+      EXTRACTION_FAILED: 'Text extraction failed'
+    };
+
+    $('pdf-render-status').textContent =
+      `Page ${number} of ${document.numPages} | ` +
+      (labels[evidence?.status] || 'Evidence status unavailable');
+
+  } catch (error) {
+    if (generation !== pdfGeneration) return;
+
+    $('pdf-render-status').textContent =
+      `Page rendering failed: ${error.message}`;
+
+  } finally {
+    if (generation === pdfGeneration) {
+      pdfRenderTask = null;
+      pdfRendering = false;
+      updatePdfControls();
+    }
+  }
+}
+
+async function openOriginalPdf(record) {
+  if (
+    !record ||
+    !/^[a-f0-9]{64}$/.test(record.documentId)
+  ) {
+    $('pdf-feedback').textContent =
+      'Invalid PDF document identifier.';
+    return;
+  }
+
+  const generation = ++pdfGeneration;
+
+  activePdfDocumentId = record.documentId;
+  activePdfRecord = record;
+
+  pdfRendering = false;
+  pdfPageNumber = 1;
+  pdfZoom = 1;
+
+  const originalUrl =
+    `/pdf/documents/${record.documentId}/original`;
+
+  $('pdf-viewer-name').textContent = record.name;
+
+  $('pdf-viewer-fingerprint').textContent =
+    `SHA-256: ${record.fingerprint}`;
+
+  $('pdf-viewer-details').textContent =
+    `${record.pageCount} pages | ` +
+    `${record.extractedPages} extracted | ` +
+    `${record.evidenceGaps} evidence gaps`;
+
+  $('pdf-viewer-external').href = originalUrl;
+  $('pdf-page-canvas').hidden = true;
+  $('pdf-viewer').hidden = false;
+
+  $('pdf-render-status').textContent =
+    'Loading original PDF...';
+
+  await releasePdfResources();
+
+  if (generation !== pdfGeneration) return;
+
+  updatePdfControls();
+
+  $('pdf-viewer').scrollIntoView({
+    behavior: 'smooth',
+    block: 'start'
+  });
+
+  try {
+    const library = await loadPdfLibrary();
+
+    if (generation !== pdfGeneration) return;
+
+    $('pdf-render-status').textContent =
+      'Retrieving original PDF bytes...';
+
+    const originalResponse = await fetch(originalUrl, {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'same-origin'
+    });
+
+    if (!originalResponse.ok) {
+      throw Error(
+        `Original PDF retrieval failed: HTTP ${originalResponse.status}`
+      );
+    }
+
+    const bytes = new Uint8Array(
+      await originalResponse.arrayBuffer()
+    );
+
+    if (generation !== pdfGeneration) return;
+
+    if (bytes.byteLength !== record.sizeBytes) {
+      throw Error('Original PDF size mismatch.');
+    }
+
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      bytes
+    );
+
+    const fingerprint = Array.from(
+      new Uint8Array(digest),
+      value => value.toString(16).padStart(2, '0')
+    ).join('');
+
+    if (generation !== pdfGeneration) return;
+
+    if (fingerprint !== record.fingerprint) {
+      throw Error('Original PDF fingerprint mismatch.');
+    }
+
+    $('pdf-render-status').textContent =
+      'Original evidence verified. Preparing renderer...';
+
+    const task = library.getDocument({
+      data: bytes,
+      isEvalSupported: false,
+      cMapUrl: '/pdfjs/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: '/pdfjs/standard_fonts/',
+      wasmUrl: '/pdfjs/wasm/',
+      iccUrl: '/pdfjs/iccs/'
+    });
+
+    pdfLoadingTask = task;
+
+    const document = await task.promise;
+
+    if (generation !== pdfGeneration) return;
+
+    if (document.numPages !== record.pageCount) {
+      throw Error('Original PDF page count mismatch.');
+    }
+
+    pdfDocument = document;
+
+    updatePdfControls();
+
+    await renderOriginalPage(1);
+
+  } catch (error) {
+    if (generation !== pdfGeneration) return;
+
+    await releasePdfResources();
+
+    if (generation !== pdfGeneration) return;
+
+    $('pdf-render-status').textContent =
+      `PDF loading failed: ${error.message}`;
+
+    updatePdfControls();
+  }
+}
+
+async function closeOriginalPdf() {
+  ++pdfGeneration;
+
+  activePdfDocumentId = null;
+  activePdfRecord = null;
+  pdfRendering = false;
+
+  $('pdf-page-canvas').hidden = true;
+
+  $('pdf-viewer-external').removeAttribute('href');
+  $('pdf-viewer-name').textContent = '';
+  $('pdf-viewer-fingerprint').textContent = '';
+  $('pdf-viewer-details').textContent = '';
+  $('pdf-viewer').hidden = true;
+
+  await releasePdfResources();
+}
+
+$('pdf-viewer-close').onclick = closeOriginalPdf;
+
+$('pdf-prev').onclick = () =>
+  renderOriginalPage(pdfPageNumber - 1);
+
+$('pdf-next').onclick = () =>
+  renderOriginalPage(pdfPageNumber + 1);
+
+$('pdf-page-number').onchange = () =>
+  renderOriginalPage(Number($('pdf-page-number').value));
+
+function changePdfZoom(value) {
+  if (!pdfDocument || pdfRendering) return;
+
+  pdfZoom = Math.max(0.5, Math.min(2, value));
+
+  renderOriginalPage(pdfPageNumber);
+}
+
+$('pdf-zoom-out').onclick = () =>
+  changePdfZoom(pdfZoom - 0.25);
+
+$('pdf-zoom-in').onclick = () =>
+  changePdfZoom(pdfZoom + 0.25);
+
+$('pdf-zoom-reset').onclick = () =>
+  changePdfZoom(1);
+
+updatePdfControls();
+
+function renderPdfRegister(records) {
+  if (
+    activePdfDocumentId &&
+    !records.some(
+      record => record.documentId === activePdfDocumentId
+    )
+  ) {
+    closeOriginalPdf();
+  }
+
+  const body = $('pdf-register-body');
+  body.replaceChildren();
+
+  const totalPages = records.reduce(
+    (total, record) => total + record.pageCount, 0
+  );
+
+  const totalGaps = records.reduce(
+    (total, record) => total + record.evidenceGaps, 0
+  );
+
+  $('pdf-summary').textContent =
+    `${records.length} document versions | ` +
+    `${totalPages} pages | ${totalGaps} evidence gaps`;
+
+  if (!records.length) {
+    const row = add('tr', '', body);
+    const cell = add('td', 'No PDFs imported.', row);
+    cell.colSpan = 5;
+    return;
+  }
+
+  for (const record of records) {
+    const row = add('tr', '', body);
+
+    const nameCell = add('td', '', row);
+    add('strong', record.name, nameCell);
+
+    const openButton = add(
+      'button',
+      'View original PDF',
+      nameCell
+    );
+
+    openButton.type = 'button';
+    openButton.className = 'pdf-open-button';
+    openButton.onclick = event => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      $('pdf-feedback').textContent =
+        'Opening integrated PDF viewer...';
+
+      openOriginalPdf(record);
+    };
+
+    const aliases = record.filenames.filter(
+      name => name !== record.name
+    );
+
+    if (aliases.length) {
+      add(
+        'p',
+        `Also imported as: ${aliases.join(', ')}`,
+        nameCell
+      ).className = 'pdf-page-details';
+    }
+
+    add('td', record.fingerprint, row)
+      .className = 'fingerprint';
+
+    add(
+      'td',
+      `${record.extractedPages} of ${record.pageCount} extracted`,
+      row
+    );
+
+    const statusCell = add(
+      'td',
+      record.extractionStatus,
+      row
+    );
+
+    const statusClasses = {
+      COMPLETE: 'status-complete',
+      PARTIAL: 'status-partial',
+      UNREADABLE: 'status-unreadable'
+    };
+
+    statusCell.className =
+      statusClasses[record.extractionStatus] || '';
+
+    const gapCell = add(
+      'td',
+      String(record.evidenceGaps),
+      row
+    );
+
+    for (const page of record.pages) {
+      if (page.status === 'EXTRACTED') continue;
+
+      const description =
+        page.status === 'NO_EXTRACTABLE_TEXT'
+          ? 'No extractable text'
+          : 'Extraction failed';
+
+      add(
+        'p',
+        `Page ${page.page}: ${description}`,
+        gapCell
+      ).className = 'pdf-page-details';
+    }
+  }
+}
+
+async function refreshPdfRegister() {
+  const response = await fetch('/pdf/documents', {
+    cache: 'no-store'
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw Error(data.error || 'Could not retrieve PDF register.');
+  }
+
+  renderPdfRegister(data);
+}
+
+async function runPdfAction(action) {
+  if (pdfBusy) return;
+
+  pdfBusy = true;
+
+  const controls = [
+    'pdf-files',
+    'pdf-import',
+    'pdf-refresh'
+  ];
+
+  for (const id of controls) $(id).disabled = true;
+
+  $('pdf-feedback').textContent = '';
+
+  try {
+    await action();
+  } catch (error) {
+    $('pdf-feedback').textContent = error.message;
+  } finally {
+    pdfBusy = false;
+    for (const id of controls) $(id).disabled = false;
+  }
+}
+
+$('pdf-refresh').onclick = () => runPdfAction(async () => {
+  await refreshPdfRegister();
+  $('pdf-feedback').textContent = 'Document register refreshed.';
+});
+
+$('pdf-import').onclick = () => runPdfAction(async () => {
+  const files = Array.from($('pdf-files').files);
+
+  if (!files.length) {
+    throw Error('Choose at least one PDF document.');
+  }
+
+  let imported = 0;
+  let duplicates = 0;
+  const failures = [];
+
+  for (const file of files) {
+    try {
+      if (!/\.pdf$/i.test(file.name)) {
+        throw Error('Only PDF documents are supported.');
+      }
+
+      if (!file.size || file.size > 25 * 1024 * 1024) {
+        throw Error('PDF must be between 1 byte and 25 MiB.');
+      }
+
+      $('pdf-feedback').textContent =
+        `Importing ${file.name}...`;
+
+      const response = await fetch('/pdf/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/pdf',
+          'X-Document-Name': encodeURIComponent(file.name)
+        },
+        body: file
+      });
+
+      const record = await response.json();
+
+      if (!response.ok) {
+        throw Error(record.error || 'PDF import failed.');
+      }
+
+      if (record.duplicate) {
+        duplicates++;
+      } else {
+        imported++;
+      }
+
+    } catch (error) {
+      failures.push(`${file.name}: ${error.message}`);
+    }
+  }
+
+  $('pdf-files').value = '';
+
+  const summary =
+    `${imported} imported | ${duplicates} duplicates | ` +
+    `${failures.length} failed`;
+
+  try {
+    await refreshPdfRegister();
+  } catch (error) {
+    failures.push(`Register refresh failed: ${error.message}`);
+  }
+
+  $('pdf-feedback').textContent =
+    [summary, ...failures].join(' — ');
+});
+
 showDocuments();
+
+runPdfAction(refreshPdfRegister);
 </script>
 </html>
