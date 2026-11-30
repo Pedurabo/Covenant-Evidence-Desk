@@ -59,6 +59,62 @@ function requireText(value, label) {
 }
 
 function indexDocument(doc) {
+  if (doc && Object.hasOwn(doc, 'documentId')) {
+    const name = requireText(doc.name, 'Document filename');
+    const documentId = doc.documentId;
+
+    if (
+      typeof documentId !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(documentId)
+    ) {
+      throw Error('Invalid PDF document identifier.');
+    }
+
+    if (Object.hasOwn(doc, 'text')) {
+      throw Error('PDF references cannot contain client-supplied text.');
+    }
+
+    const record = pdfRepository.describe(documentId);
+    const evidence = pdfRepository.evidence(documentId);
+
+    if (!record || !evidence) {
+      throw Error(`Registered PDF not found: ${name}`);
+    }
+
+    if (!record.filenames.includes(name)) {
+      throw Error(`PDF filename does not match registered evidence: ${name}`);
+    }
+
+    if (
+      record.fingerprint !== documentId ||
+      evidence.fingerprint !== documentId
+    ) {
+      throw Error('PDF evidence fingerprint mismatch.');
+    }
+
+    const pages = new Map();
+    const pageStatuses = new Map();
+
+    for (const page of evidence.pages) {
+      pages.set(page.page, [page.text]);
+      pageStatuses.set(page.page, page.status);
+    }
+
+    return {
+      pages,
+      pageStatuses,
+      fingerprint: documentId,
+      documentId,
+      format: 'PDF'
+    };
+  }
+
+  if (
+    typeof doc?.name === 'string' &&
+    /\.pdf$/i.test(doc.name)
+  ) {
+    throw Error('PDF evidence requires a registered document identifier.');
+  }
   const name = requireText(doc?.name, 'Document filename');
   const text = requireText(doc?.text, `Text for ${name}`);
   const pages = new Map();
@@ -88,11 +144,31 @@ function verifyCitation(citation, documents) {
   if (!doc) return { ...record, status: 'DOCUMENT_MISSING' };
   const lines = doc.pages.get(citation.page);
   if (!lines) return { ...record, status: 'PAGE_MISSING' };
+  if (
+    doc.format === 'PDF' &&
+    doc.pageStatuses.get(citation.page) !== 'EXTRACTED'
+  ) {
+    return {
+      ...record,
+      status: 'PAGE_EVIDENCE_UNAVAILABLE',
+      fingerprint: doc.fingerprint,
+      documentId: doc.documentId
+    };
+  }
+
   const quote = typeof citation.quote === 'string' ? citation.quote.trim() : '';
   if (!quote || !lines.join('\n').includes(quote)) {
     return { ...record, status: 'EXCERPT_UNVERIFIED' };
   }
-  return { ...record, quote, status: 'VERIFIED', fingerprint: doc.fingerprint };
+  return {
+    ...record,
+    quote,
+    status: 'VERIFIED',
+    fingerprint: doc.fingerprint,
+    ...(doc.format === 'PDF'
+      ? { documentId: doc.documentId }
+      : {})
+  };
 }
 
 function validDate(value) {

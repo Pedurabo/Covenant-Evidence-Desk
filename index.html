@@ -178,7 +178,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 
     <small>
       Imported PDFs are retained in the current server session.
-      PDF-backed obligation review is not enabled yet.
+      Select registered PDF versions to include them in obligation review.
     </small>
   </section>
 
@@ -190,6 +190,26 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 const $ = id => document.getElementById(id);
 const storageKey = 'covenant-evidence-desk-v1';
 let documents = [];
+const selectedPdfDocuments = new Map();
+
+function reviewDocuments() {
+  const names = new Set();
+
+  for (const doc of [
+    ...documents,
+    ...selectedPdfDocuments.values()
+  ]) {
+    if (names.has(doc.name)) {
+      throw Error(`Conflicting evidence filename: ${doc.name}`);
+    }
+
+    names.add(doc.name);
+  }
+  return [
+    ...documents,
+    ...selectedPdfDocuments.values()
+  ];
+}
 let results = [];
 let busy = false;
 
@@ -201,8 +221,17 @@ function add(tag, text, parent) {
 }
 
 function showDocuments() {
-  $('document-list').textContent = documents.length
-    ? documents.map(doc => doc.name).join(', ')
+  const selected = [
+    ...documents,
+    ...selectedPdfDocuments.values()
+  ];
+
+  $('document-list').textContent = selected.length
+    ? selected.map(doc =>
+        doc.documentId
+          ? `${doc.name} [PDF ${doc.documentId.slice(0, 12)}]`
+          : doc.name
+      ).join(', ')
     : 'No documents loaded.';
 }
 
@@ -218,10 +247,62 @@ function citationCard(title, citation, parent) {
     VERIFIED: 'Excerpt verified',
     DOCUMENT_MISSING: 'Referenced document missing',
     PAGE_MISSING: 'Cited page missing',
-    EXCERPT_UNVERIFIED: 'Excerpt could not be verified'
+    EXCERPT_UNVERIFIED: 'Excerpt could not be verified',
+    PAGE_EVIDENCE_UNAVAILABLE: 'Page text evidence unavailable'
   };
   add('p', labels[citation.status], card);
   if (citation.quote) add('blockquote', citation.quote, card);
+
+  if (
+    citation.status === 'VERIFIED' &&
+    typeof citation.documentId === 'string' &&
+    /^[a-f0-9]{64}$/.test(citation.documentId) &&
+    citation.fingerprint === citation.documentId &&
+    Number.isInteger(citation.page) &&
+    citation.page > 0
+  ) {
+    const button = add('button', 'View cited page', card);
+    button.type = 'button';
+
+    button.onclick = async event => {
+      event.preventDefault();
+
+      try {
+        button.disabled = true;
+
+        const response = await fetch(
+          `/pdf/documents/${citation.documentId}`,
+          { cache: 'no-store' }
+        );
+
+        const record = await response.json();
+
+        if (!response.ok) {
+          throw Error(
+            record.error || 'Original evidence unavailable.'
+          );
+        }
+
+        if (
+          record.documentId !== citation.documentId ||
+          record.fingerprint !== citation.fingerprint
+        ) {
+          throw Error('Citation fingerprint mismatch.');
+        }
+
+        if (citation.page > record.pageCount) {
+          throw Error('Cited page is unavailable.');
+        }
+
+        await openOriginalPdf(record, citation.page);
+
+      } catch (error) {
+        $('feedback').textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
 }
 
 function render() {
@@ -283,7 +364,9 @@ $('sample').onclick = () => run(async () => {
   const response = await fetch('/sample');
   if (!response.ok) throw Error('Could not load the fictional credit file.');
   const sample = await response.json();
+  selectedPdfDocuments.clear();
   documents = sample.documents;
+  await refreshPdfRegister();
   $('documents').value = '';
   $('obligations').value = JSON.stringify(sample.obligations, null, 2);
   showDocuments();
@@ -312,7 +395,7 @@ $('review').onclick = () => run(async () => {
   const response = await fetch('/review', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ documents, obligations })
+    body: JSON.stringify({ documents: reviewDocuments(), obligations })
   });
   const data = await response.json();
   if (!response.ok) throw Error(data.error);
@@ -525,7 +608,7 @@ async function renderOriginalPage(number) {
   }
 }
 
-async function openOriginalPdf(record) {
+async function openOriginalPdf(record, initialPage = 1) {
   if (
     !record ||
     !/^[a-f0-9]{64}$/.test(record.documentId)
@@ -648,7 +731,15 @@ async function openOriginalPdf(record) {
 
     updatePdfControls();
 
-    await renderOriginalPage(1);
+    if (
+      !Number.isInteger(initialPage) ||
+      initialPage < 1 ||
+      initialPage > document.numPages
+    ) {
+      throw Error('Requested citation page is unavailable.');
+    }
+
+    await renderOriginalPage(initialPage);
 
   } catch (error) {
     if (generation !== pdfGeneration) return;
@@ -713,6 +804,25 @@ $('pdf-zoom-reset').onclick = () =>
 updatePdfControls();
 
 function renderPdfRegister(records) {
+  let selectionChanged = false;
+
+  for (const [name, selected] of selectedPdfDocuments) {
+    if (!records.some(record =>
+      record.documentId === selected.documentId &&
+      record.name === name
+    )) {
+      selectedPdfDocuments.delete(name);
+      selectionChanged = true;
+    }
+  }
+
+  if (selectionChanged) {
+    results = [];
+    $('results').replaceChildren();
+    $('feedback').textContent =
+      'Selected PDF evidence is no longer available.';
+    showDocuments();
+  }
   if (
     activePdfDocumentId &&
     !records.some(
@@ -749,6 +859,58 @@ function renderPdfRegister(records) {
 
     const nameCell = add('td', '', row);
     add('strong', record.name, nameCell);
+
+    const selection = add('label', '', nameCell);
+    const checkbox = add('input', '', selection);
+
+    checkbox.type = 'checkbox';
+    checkbox.style.width = 'auto';
+    checkbox.checked =
+      selectedPdfDocuments.get(record.name)?.documentId ===
+      record.documentId;
+
+    selection.append(
+      document.createTextNode(' Include in obligation review')
+    );
+
+    checkbox.onchange = () => {
+      if (busy || pdfBusy) {
+        checkbox.checked =
+          selectedPdfDocuments.get(record.name)?.documentId ===
+          record.documentId;
+
+        $('pdf-feedback').textContent =
+          'Wait for the current operation to finish.';
+        return;
+      }
+      if (checkbox.checked) {
+        if (documents.some(doc => doc.name === record.name)) {
+          checkbox.checked = false;
+          $('pdf-feedback').textContent =
+            'A text document already uses this filename.';
+          return;
+        }
+
+        selectedPdfDocuments.set(record.name, {
+          name: record.name,
+          documentId: record.documentId
+        });
+
+      } else if (
+        selectedPdfDocuments.get(record.name)?.documentId ===
+        record.documentId
+      ) {
+        selectedPdfDocuments.delete(record.name);
+      }
+
+      results = [];
+      $('results').replaceChildren();
+      $('feedback').textContent =
+        'Evidence selection changed. Verify citations again.';
+
+      renderPdfRegister(records);
+      showDocuments();
+    };
 
     const openButton = add(
       'button',
