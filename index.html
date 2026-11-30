@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Covenant Evidence Desk</title>
+<style>
+:root{font:16px system-ui;color:#15283b;background:#edf3f6}*{box-sizing:border-box}
+body{margin:0}header{background:#102a3b;color:white;padding:28px clamp(18px,5vw,72px)}
+h1,h2,h3,p{margin:0 0 .65rem}main{max-width:1200px;margin:auto;padding:24px}
+section,article{background:white;border:1px solid #d5e1e8;border-radius:12px;padding:20px;margin-bottom:16px}
+.actions,.sources{display:flex;gap:12px;flex-wrap:wrap}.sources>div{flex:1 1 260px;background:#f1f6f8;padding:14px;border-radius:8px}
+button,input,textarea{font:inherit}button{padding:8px 13px;border:1px solid #007462;border-radius:7px;background:white;color:#006455;cursor:pointer}
+button.primary{background:#006455;color:white}button:disabled{opacity:.55;cursor:default}
+label{display:block;font-weight:650;margin:12px 0 6px}textarea{width:100%;min-height:8rem;padding:8px}
+blockquote{margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+small{color:#496477}#feedback{margin-top:12px}.blocked{color:#943b23}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #008775;outline-offset:2px}
+</style>
+<header>
+  <h1>Covenant Evidence Desk</h1>
+  <p>Verify reporting clauses and confirm applicable deadlines.</p>
+</header>
+<main>
+  <section>
+    <h2>Review inputs</h2>
+    <button id="sample">Load fictional credit file</button>
+    <label for="documents">Page-tagged text documents</label>
+    <input id="documents" type="file" accept=".txt,text/plain" multiple>
+    <p id="document-list"></p>
+    <label for="obligations">Obligation candidates (JSON)</label>
+    <textarea id="obligations" spellcheck="false"></textarea>
+    <small>Load the sample to see the candidate format. Text pages begin with a marker such as <code>=== Page 1 ===</code>.</small>
+    <div class="actions" style="margin-top:14px">
+      <button id="review" class="primary">Verify citations</button>
+    </div>
+    <p id="feedback" role="status"></p>
+  </section>
+  <div id="results" aria-label="Obligation review"></div>
+</main>
+<script>
+'use strict';
+
+const $ = id => document.getElementById(id);
+const storageKey = 'covenant-evidence-desk-v1';
+let documents = [];
+let results = [];
+let busy = false;
+
+function add(tag, text, parent) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+function showDocuments() {
+  $('document-list').textContent = documents.length
+    ? documents.map(doc => doc.name).join(', ')
+    : 'No documents loaded.';
+}
+
+function confirmations() {
+  return JSON.parse(localStorage.getItem(storageKey) ?? '{}');
+}
+
+function citationCard(title, citation, parent) {
+  const card = add('div', '', parent);
+  add('h3', title, card);
+  add('p', citation.page === null ? citation.file : `${citation.file} · Page ${citation.page}`, card);
+  const labels = {
+    VERIFIED: 'Excerpt verified',
+    DOCUMENT_MISSING: 'Referenced document missing',
+    PAGE_MISSING: 'Cited page missing',
+    EXCERPT_UNVERIFIED: 'Excerpt could not be verified'
+  };
+  add('p', labels[citation.status], card);
+  if (citation.quote) add('blockquote', citation.quote, card);
+}
+
+function render() {
+  const panel = $('results');
+  panel.replaceChildren();
+  const saved = confirmations();
+  for (const result of results) {
+    const card = add('article', '', panel);
+    add('h2', result.title, card);
+    const sources = add('div', '', card);
+    sources.className = 'sources';
+    citationCard('Agreement', result.base, sources);
+    if (result.amendment) citationCard('Amendment', result.amendment, sources);
+
+    if (result.deadline === null) {
+      add('p', 'Deadline unresolved. Review the citation and document gaps before confirmation.', card)
+        .className = 'blocked';
+      continue;
+    }
+
+    add('p', `Candidate deadline · ${result.deadline}`, card);
+    if (Object.hasOwn(saved, result.evidenceKey)) {
+      add('p', `Confirmed · ${saved[result.evidenceKey].deadline}`, card);
+      continue;
+    }
+
+    const confirm = add('button', 'Confirm applicable deadline', card);
+    confirm.onclick = () => {
+      try {
+        const records = confirmations();
+        records[result.evidenceKey] = { deadline: result.deadline, at: new Date().toISOString() };
+        localStorage.setItem(storageKey, JSON.stringify(records));
+        render();
+      } catch (error) {
+        $('feedback').textContent = error.message;
+      }
+    };
+  }
+}
+
+async function run(action) {
+  if (busy) return;
+  busy = true;
+  for (const id of ['sample', 'documents', 'obligations', 'review']) $(id).disabled = true;
+  results = [];
+  $('results').replaceChildren();
+  $('feedback').textContent = '';
+  try {
+    await action();
+  } catch (error) {
+    $('feedback').textContent = error.message;
+  } finally {
+    busy = false;
+    for (const id of ['sample', 'documents', 'obligations', 'review']) $(id).disabled = false;
+  }
+}
+
+$('sample').onclick = () => run(async () => {
+  const response = await fetch('/sample');
+  if (!response.ok) throw Error('Could not load the fictional credit file.');
+  const sample = await response.json();
+  documents = sample.documents;
+  $('documents').value = '';
+  $('obligations').value = JSON.stringify(sample.obligations, null, 2);
+  showDocuments();
+  $('feedback').textContent = 'Fictional credit file loaded.';
+});
+
+$('documents').onchange = () => run(async () => {
+  documents = [];
+  showDocuments();
+  const files = Array.from($('documents').files);
+  if (files.reduce((total, file) => total + file.size, 0) > 3 * 1024 * 1024) {
+    throw Error('Choose text exports totaling no more than 3 MiB.');
+  }
+  documents = await Promise.all(files.map(async file => ({ name: file.name, text: await file.text() })));
+  showDocuments();
+});
+
+$('obligations').oninput = () => {
+  results = [];
+  $('results').replaceChildren();
+  $('feedback').textContent = '';
+};
+
+$('review').onclick = () => run(async () => {
+  const obligations = JSON.parse($('obligations').value);
+  const response = await fetch('/review', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ documents, obligations })
+  });
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error);
+  results = data;
+  render();
+  $('feedback').textContent = `${results.length} obligations checked.`;
+});
+
+showDocuments();
+</script>
+</html>

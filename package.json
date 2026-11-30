@@ -1,0 +1,14 @@
+{
+  "name": "covenant-evidence-desk",
+  "version": "0.1.0",
+  "main": "server.js",
+  "scripts": {
+    "test": "node server.js --test",
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "Local covenant evidence verification and reporting workspace",
+  "private": true
+}

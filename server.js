@@ -1,0 +1,199 @@
+'use strict';
+
+const http = require('node:http');
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+
+const port = 4176;
+const host = `127.0.0.1:${port}`;
+const origin = `http://${host}`;
+const hash = value => createHash('sha256').update(value).digest('hex');
+
+const sample = {
+  documents: [
+    {
+      name: 'facility.txt',
+      text: '=== Page 1 ===\n4.1 Quarterly statements are due on 2026-10-30.\n4.3 The compliance certificate is due on 2026-11-20. Amendment A2 replaces the deadline for this reporting period.'
+    },
+    {
+      name: 'amendment-a1.txt',
+      text: '=== Page 1 ===\n2. The quarterly statements deadline in clause 4.1 is replaced by 2026-11-15.'
+    }
+  ],
+  obligations: [
+    {
+      id: 'QUARTERLY-2026-Q3',
+      title: 'Quarterly statements',
+      base: {
+        file: 'facility.txt', page: 1,
+        quote: '4.1 Quarterly statements are due on 2026-10-30.'
+      },
+      amendment: {
+        file: 'amendment-a1.txt', page: 1,
+        quote: '2. The quarterly statements deadline in clause 4.1 is replaced by 2026-11-15.'
+      },
+      proposedDeadline: '2026-11-15'
+    },
+    {
+      id: 'CERTIFICATE-2026-Q3',
+      title: 'Compliance certificate',
+      base: {
+        file: 'facility.txt', page: 1,
+        quote: '4.3 The compliance certificate is due on 2026-11-20. Amendment A2 replaces the deadline for this reporting period.'
+      },
+      amendment: { file: 'amendment-a2.txt' },
+      proposedDeadline: ''
+    }
+  ]
+};
+
+function requireText(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw Error(`${label} is required.`);
+  return value;
+}
+
+function indexDocument(doc) {
+  const name = requireText(doc?.name, 'Document filename');
+  const text = requireText(doc?.text, `Text for ${name}`);
+  const pages = new Map();
+  let page;
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const marker = /^=== Page ([1-9]\d*) ===$/.exec(line);
+    if (marker) {
+      page = Number(marker[1]);
+      if (!Number.isSafeInteger(page) || pages.has(page)) {
+        throw Error(`${name} contains an invalid or duplicate page marker.`);
+      }
+      pages.set(page, []);
+    } else if (page !== undefined) {
+      pages.get(page).push(line);
+    } else if (line.trim()) {
+      throw Error(`${name} must start with a page marker such as === Page 1 ===.`);
+    }
+  }
+  if (!pages.size) throw Error(`${name} contains no page markers.`);
+  return { pages, fingerprint: hash(text) };
+}
+
+function verifyCitation(citation, documents) {
+  const file = requireText(citation?.file, 'Citation filename');
+  const doc = documents.get(file);
+  const record = { file, page: citation.page ?? null, quote: citation.quote ?? '' };
+  if (!doc) return { ...record, status: 'DOCUMENT_MISSING' };
+  const lines = doc.pages.get(citation.page);
+  if (!lines) return { ...record, status: 'PAGE_MISSING' };
+  const quote = typeof citation.quote === 'string' ? citation.quote.trim() : '';
+  if (!quote || !lines.join('\n').includes(quote)) {
+    return { ...record, status: 'EXCERPT_UNVERIFIED' };
+  }
+  return { ...record, quote, status: 'VERIFIED', fingerprint: doc.fingerprint };
+}
+
+function validDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function review(input) {
+  const { documents, obligations } = input ?? {};
+  if (!Array.isArray(documents) || !Array.isArray(obligations) || !obligations.length) {
+    throw Error('Supply a documents array and at least one obligation candidate.');
+  }
+
+  const index = new Map();
+  for (const doc of documents) {
+    const indexed = indexDocument(doc);
+    if (index.has(doc.name)) throw Error(`Duplicate document filename: ${doc.name}`);
+    index.set(doc.name, indexed);
+  }
+
+  const seen = new Set();
+  return obligations.map(item => {
+    const id = requireText(item?.id, 'Obligation ID');
+    const title = requireText(item.title, 'Obligation title');
+    if (seen.has(id)) throw Error(`Duplicate obligation ID: ${id}`);
+    seen.add(id);
+
+    const base = verifyCitation(item.base, index);
+    const amendment = item.amendment ? verifyCitation(item.amendment, index) : null;
+    const applicable = amendment ?? base;
+    const date = item.proposedDeadline;
+    const ready = base.status === 'VERIFIED' && applicable.status === 'VERIFIED' &&
+      validDate(date) && applicable.quote.includes(date);
+
+    return {
+      id, title, base, amendment,
+      deadline: ready ? date : null,
+      evidenceKey: hash(JSON.stringify([id, title, base, amendment, date]))
+    };
+  });
+}
+
+if (process.argv.includes('--test')) {
+  const [quarterly, certificate] = review(sample);
+  assert.equal(quarterly.base.status, 'VERIFIED');
+  assert.equal(quarterly.amendment.status, 'VERIFIED');
+  assert.equal(quarterly.deadline, '2026-11-15');
+  assert.equal(certificate.amendment.status, 'DOCUMENT_MISSING');
+  assert.equal(certificate.deadline, null);
+
+  const wrongPage = structuredClone(sample);
+  wrongPage.obligations[0].amendment.page = 2;
+  assert.equal(review(wrongPage)[0].amendment.status, 'PAGE_MISSING');
+
+  const wrongQuote = structuredClone(sample);
+  wrongQuote.obligations[0].amendment.quote += ' Unsupported text.';
+  assert.equal(review(wrongQuote)[0].amendment.status, 'EXCERPT_UNVERIFIED');
+  assert.equal(review(wrongQuote)[0].deadline, null);
+
+  const wrongDate = structuredClone(sample);
+  wrongDate.obligations[0].proposedDeadline = '2026-10-30';
+  assert.equal(review(wrongDate)[0].deadline, null);
+
+  const updated = structuredClone(sample);
+  updated.documents[1].text += '\nDocument version 2.';
+  const rerun = review(updated);
+  assert.notEqual(rerun[0].evidenceKey, quarterly.evidenceKey);
+  assert.equal(rerun[1].evidenceKey, certificate.evidenceKey);
+
+  console.log('PASS: Citation pages, exact excerpts, deadline evidence, missing amendments, and document version isolation.');
+} else {
+  const pagePath = join(__dirname, 'index.html');
+  http.createServer(async (request, response) => {
+    function send(status, content, type = 'application/json; charset=utf-8') {
+      response.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      response.end(type.startsWith('application/json') ? JSON.stringify(content) : content);
+    }
+
+    if (request.headers.host !== host) return send(403, { error: 'Use the local app address.' });
+    try {
+      if (request.method === 'GET' && request.url === '/') {
+        return send(200, readFileSync(pagePath, 'utf8'), 'text/html; charset=utf-8');
+      }
+      if (request.method === 'GET' && request.url === '/sample') return send(200, sample);
+      if (request.method !== 'POST' || request.url !== '/review') {
+        return send(404, { error: 'Unknown route.' });
+      }
+      if (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json') {
+        return send(403, { error: 'Submit the review from the local app.' });
+      }
+
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of request) {
+        size += chunk.length;
+        if (size > 4 * 1024 * 1024) return send(413, { error: 'Review input exceeds 4 MiB.' });
+        chunks.push(chunk);
+      }
+      return send(200, review(JSON.parse(Buffer.concat(chunks).toString('utf8'))));
+    } catch (error) {
+      return send(400, { error: error.message });
+    }
+  }).listen(port, '127.0.0.1', () => {
+    console.log(`Covenant Evidence Desk is running at ${origin}/`);
+    console.log('Press Ctrl+C to stop.');
+  });
+}
