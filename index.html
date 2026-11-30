@@ -71,6 +71,219 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
   background:#f5f8fa;
   font-size:.88rem
 }
+/* M2.7 Interactive obligation editor */
+
+.obligation-workspace {
+  margin: 24px 0;
+  border: 1px solid #d5e1e8;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.obligation-header {
+  padding: 20px;
+  background: #102a3b;
+  color: #fff;
+}
+
+.obligation-header p {
+  color: #cbdce5;
+  font-size: .88rem;
+  margin: 0;
+}
+
+.obligation-content {
+  padding: 20px;
+}
+
+.obligation-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.obligation-field {
+  min-width: 0;
+}
+
+.obligation-field label {
+  font-size: .88rem;
+  color: #365266;
+}
+
+.obligation-field input,
+.obligation-field select,
+.obligation-field textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #bdcdd6;
+  border-radius: 7px;
+  background: #fff;
+  color: #15283b;
+  font: inherit;
+}
+
+.obligation-field textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+.obligation-field select:focus-visible {
+  outline: 3px solid #008775;
+  outline-offset: 2px;
+}
+
+.obligation-evidence {
+  min-width: 0;
+  margin: 20px 0 0;
+  padding: 18px;
+  border: 1px solid #d5e1e8;
+  border-radius: 10px;
+  background: #f5f8fa;
+}
+
+.obligation-evidence legend {
+  padding: 0 8px;
+  font-weight: 700;
+  color: #102a3b;
+}
+
+.obligation-evidence p {
+  font-size: .85rem;
+  color: #496477;
+}
+
+.obligation-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 4px;
+}
+
+.obligation-toggle input {
+  width: 18px;
+  height: 18px;
+}
+
+.obligation-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 20px;
+  margin-top: 20px;
+  border-top: 1px solid #d5e1e8;
+}
+
+.obligation-register {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #d5e1e8;
+}
+
+.obligation-register table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .88rem;
+}
+
+.obligation-register th,
+.obligation-register td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid #d5e1e8;
+}
+
+.obligation-register th {
+  background: #edf3f6;
+  color: #365266;
+}
+
+.obligation-preview-notice {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  background: #edf3f6;
+  border-left: 3px solid #006455;
+  color: #365266;
+  font-size: .88rem;
+}
+
+#obligation-editor-fields {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .obligation-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .obligation-content {
+    padding: 14px;
+  }
+
+  .obligation-evidence {
+    padding: 12px;
+  }
+}
+
+#editor-amendment-fields[hidden] {
+  display: none;
+}
+
+#editor-amendment-status {
+  margin: 8px 0 12px;
+  line-height: 1.5;
+}
+
+
+.obligation-remove {
+  margin-left: 6px;
+  color: #991b1b;
+  border-color: #d6a3a3;
+}
+
+.obligation-remove:hover {
+  background: #fef2f2;
+}
+
+#obligation-json-details {
+  margin: 18px 0;
+  padding: 14px 16px;
+  border: 1px solid #d5e1e8;
+  border-radius: 8px;
+  background: #f5f8fa;
+}
+
+#obligation-json-details summary {
+  cursor: pointer;
+  font-size: .88rem;
+  font-weight: 650;
+  color: #365266;
+}
+
+#obligations[readonly] {
+  background: #edf3f6;
+  color: #365266;
+  border: 1px solid #bdcdd6;
+  border-radius: 7px;
+  font-family: monospace;
+  font-size: .82rem;
+  min-height: 180px;
+  resize: vertical;
+}
+
+#obligation-json-description {
+  display: block;
+  margin-top: 8px;
+  line-height: 1.5;
+}
+
 </style>
 <header>
   <h1>Covenant Evidence Desk</h1>
@@ -83,9 +296,270 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
     <label for="documents">Page-tagged text documents</label>
     <input id="documents" type="file" accept=".txt,text/plain" multiple>
     <p id="document-list"></p>
-    <label for="obligations">Obligation candidates (JSON)</label>
-    <textarea id="obligations" spellcheck="false"></textarea>
-    <small>Load the sample to see the candidate format. Text pages begin with a marker such as <code>=== Page 1 ===</code>.</small>
+    <div id="obligation-workspace"
+         class="obligation-workspace"
+         aria-labelledby="obligation-editor-heading">
+
+      <div class="obligation-header">
+        <h2 id="obligation-editor-heading">
+          Obligation editor
+        </h2>
+        <p>
+          Record contractual obligations and supporting evidence.
+        </p>
+      </div>
+
+      <div class="obligation-content">
+
+        <p id="obligation-preview-notice"
+           class="obligation-preview-notice">
+          Editor preview. Continue using the existing review input
+          until interactive editing is enabled.
+        </p>
+
+        <fieldset id="obligation-editor-fields" disabled>
+
+          <div class="obligation-grid">
+
+            <div class="obligation-field">
+              <label for="editor-id">
+                Obligation identifier
+              </label>
+              <input id="editor-id"
+                     type="text"
+                     placeholder="QUARTERLY-2026-Q3">
+            </div>
+
+            <div class="obligation-field">
+              <label for="editor-title">
+                Obligation title
+              </label>
+              <input id="editor-title"
+                     type="text"
+                     placeholder="Quarterly financial statements">
+            </div>
+
+          </div>
+
+          <fieldset class="obligation-evidence">
+
+            <legend>Agreement evidence</legend>
+
+            <p>
+              Identify the original contractual obligation.
+            </p>
+
+            <div class="obligation-grid">
+
+              <div class="obligation-field">
+                <label for="editor-base-file">
+                  Agreement document
+                </label>
+                <select id="editor-base-file">
+                  <option value="">
+                    Select agreement document
+                  </option>
+                </select>
+              </div>
+
+              <div class="obligation-field">
+                <label for="editor-base-page">
+                  Cited page
+                </label>
+                <input id="editor-base-page"
+                       type="number"
+                       min="1"
+                       step="1"
+                       placeholder="1"
+                       aria-describedby="editor-base-page-status">
+                <p id="editor-base-page-status"
+                   class="register-description"
+                   role="status"></p>
+              </div>
+
+            </div>
+
+            <div class="obligation-field">
+              <label for="editor-base-quote">
+                Contractual excerpt
+              </label>
+              <textarea id="editor-base-quote"
+                placeholder="Enter the exact agreement wording."></textarea>
+            </div>
+
+          </fieldset>
+
+          <label class="obligation-toggle">
+            <input id="editor-amendment-required"
+                   type="checkbox"
+                   aria-controls="editor-amendment-fields"
+                   aria-describedby="editor-amendment-status">
+            Include amendment evidence
+          </label>
+
+          <p id="editor-amendment-status"
+             class="register-description"
+             role="status"></p>
+
+          <fieldset id="editor-amendment-fields"
+                    class="obligation-evidence"
+                    hidden disabled>
+
+            <legend>Amendment evidence</legend>
+
+            <p>
+              Identify the amendment affecting this obligation.
+            </p>
+
+            <div class="obligation-grid">
+
+              <div class="obligation-field">
+                <label for="editor-amendment-file">
+                  Amendment document
+                </label>
+                <select id="editor-amendment-file">
+                  <option value="">
+                    Select amendment document
+                  </option>
+                </select>
+
+                <div class="obligation-field"
+                     style="margin-top: 12px;">
+                  <label for="editor-missing-amendment">
+                    Missing amendment filename
+                  </label>
+
+                  <input id="editor-missing-amendment"
+                         type="text"
+                         maxlength="255"
+                         placeholder="e.g. amendment-a3.pdf">
+
+                  <small>
+                    Register an applicable amendment that
+                    has not yet been received.
+                  </small>
+
+                  <button id="editor-register-missing"
+                          type="button"
+                          style="margin-top: 8px;">
+                    Register missing amendment
+                  </button>
+                </div>
+              </div>
+
+              <div class="obligation-field">
+                <label for="editor-amendment-page">
+                  Cited page
+                </label>
+                <input id="editor-amendment-page"
+                       type="number"
+                       min="1"
+                       step="1"
+                       placeholder="1"
+                       aria-describedby="editor-amendment-page-status">
+                <p id="editor-amendment-page-status"
+                   class="register-description"
+                   role="status"></p>
+              </div>
+
+            </div>
+
+            <div class="obligation-field">
+              <label for="editor-amendment-quote">
+                Amendment excerpt
+              </label>
+              <textarea id="editor-amendment-quote"
+                placeholder="Enter the exact amendment wording."></textarea>
+            </div>
+
+          </fieldset>
+
+          <div class="obligation-field">
+            <label for="editor-deadline">
+              Proposed applicable deadline
+            </label>
+            <input id="editor-deadline" type="date">
+            <small>
+              A proposed deadline requires verified evidence
+              before confirmation.
+            </small>
+          </div>
+
+          <div class="obligation-footer">
+
+            <p id="editor-feedback" role="status"></p>
+
+            <div class="actions">
+              <button id="editor-cancel" type="button">
+                Cancel
+              </button>
+              <button id="editor-save"
+                      type="button"
+                      class="primary">
+                Add obligation
+              </button>
+            </div>
+
+          </div>
+
+        </fieldset>
+
+        <div class="obligation-register">
+
+          <h3>Obligation register</h3>
+
+          <p id="editor-summary"
+             class="register-description">
+            No obligations recorded in the interactive editor.
+          </p>
+
+          <div class="register-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Identifier</th>
+                  <th>Obligation</th>
+                  <th>Agreement</th>
+                  <th>Amendment</th>
+                  <th>Proposed deadline</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="editor-register-body">
+                <tr>
+                  <td colspan="6">
+                    Interactive obligation register awaiting activation.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+        </div>
+
+      </div>
+
+    </div>
+
+    <details id="obligation-json-details">
+      <summary>Technical obligation data</summary>
+
+      <label for="obligations">
+        Obligation candidates (read-only JSON)
+      </label>
+
+      <textarea id="obligations"
+                spellcheck="false"
+                readonly
+                aria-describedby="obligation-json-description"></textarea>
+
+      <small id="obligation-json-description">
+        This is a read-only representation of the current obligation
+        register. Use the interactive editor to add, edit or remove
+        obligations. Text evidence pages begin with a marker such as
+        <code>=== Page 1 ===</code>.
+      </small>
+    </details>
     <div class="actions" style="margin-top:14px">
       <button id="review" class="primary">Verify citations</button>
     </div>
@@ -210,6 +684,1181 @@ function reviewDocuments() {
     ...selectedPdfDocuments.values()
   ];
 }
+let editorPdfRecords = [];
+
+function editorDocumentOptions() {
+  const options = new Map();
+
+  for (const doc of documents) {
+    options.set(doc.name, {
+      name: doc.name,
+      label: `${doc.name} [Text]`,
+      documentId: null
+    });
+  }
+
+  for (const doc of selectedPdfDocuments.values()) {
+    const record = editorPdfRecords.find(
+      item => item.documentId === doc.documentId
+    );
+
+    if (!record) continue;
+
+    if (options.has(doc.name)) {
+      options.set(doc.name, {
+        name: doc.name,
+        label: `${doc.name} [Conflicting evidence]`,
+        conflict: true
+      });
+
+      continue;
+    }
+
+    options.set(doc.name, {
+      name: doc.name,
+      label:
+        `${doc.name} [PDF ${doc.documentId.slice(0, 12)}]`,
+      documentId: doc.documentId,
+      pageCount: record.pageCount,
+      pages: record.pages
+    });
+  }
+
+  return options;
+}
+
+function populateEditorDocumentSelector(id, referencedNames) {
+  const selector = $(id);
+  const previous = selector.value;
+  const available = editorDocumentOptions();
+
+  selector.replaceChildren();
+
+  const placeholder = add(
+    'option',
+    'Select evidence document',
+    selector
+  );
+
+  placeholder.value = '';
+
+  for (const record of available.values()) {
+    const option = add('option', record.label, selector);
+
+    option.value = record.name;
+    option.disabled = Boolean(record.conflict);
+    option.dataset.documentId = record.documentId || '';
+    option.dataset.available = record.conflict ? 'false' : 'true';
+  }
+
+  const unresolved = new Set(referencedNames);
+
+  if (previous) unresolved.add(previous);
+
+  for (const name of unresolved) {
+    if (!name || available.has(name)) continue;
+
+    const option = add(
+      'option',
+      `${name} [Evidence unavailable]`,
+      selector
+    );
+
+    option.value = name;
+    option.dataset.available = 'false';
+  }
+
+  selector.value = Array.from(selector.options).some(
+    option => option.value === previous
+  ) ? previous : '';
+}
+
+function editorPageMetadata(name) {
+  const record = editorDocumentOptions().get(name);
+
+  if (!record || record.conflict) return null;
+
+  if (record.documentId) {
+    return {
+      pageCount: record.pageCount,
+      pages: record.pages,
+      documentId: record.documentId
+    };
+  }
+
+  const textDocument = documents.find(
+    item => item.name === name
+  );
+
+  if (!textDocument) return null;
+
+  const pages = [];
+  const seen = new Set();
+  let current = null;
+
+  for (const line of textDocument.text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)) {
+
+    const marker = /^=== Page ([1-9]\d*) ===$/.exec(line);
+
+    if (marker) {
+      const number = Number(marker[1]);
+
+      if (!Number.isSafeInteger(number) || seen.has(number)) {
+        return null;
+      }
+
+      seen.add(number);
+
+      current = {
+        page: number,
+        lines: []
+      };
+
+      pages.push(current);
+
+    } else if (current) {
+      current.lines.push(line);
+
+    } else if (line.trim()) {
+      return null;
+    }
+  }
+
+  if (!pages.length) return null;
+
+  return {
+    pageCount: pages.reduce(
+      (maximum, item) => Math.max(maximum, item.page),
+      0
+    ),
+    pages: pages.map(item => ({
+      page: item.page,
+      status: item.lines.join('\n').trim()
+        ? 'EXTRACTED'
+        : 'NO_EXTRACTABLE_TEXT'
+    })),
+    documentId: null
+  };
+}
+
+function updateEditorPageConstraints(prefix) {
+  const selector = $(`editor-${prefix}-file`);
+  const input = $(`editor-${prefix}-page`);
+  const status = $(`editor-${prefix}-page-status`);
+
+  const name = selector.value;
+  const metadata = editorPageMetadata(name);
+
+  input.min = '1';
+  input.step = '1';
+  input.removeAttribute('max');
+  input.setCustomValidity('');
+
+  status.className = 'register-description';
+
+  if (!name) {
+    status.textContent = 'Select an evidence document.';
+    return;
+  }
+
+  if (!metadata) {
+    status.textContent = 'Document page evidence unavailable.';
+    status.className = 'blocked';
+    return;
+  }
+
+  input.max = String(metadata.pageCount);
+
+  const availablePages = metadata.pages.map(
+    item => item.page
+  );
+
+  if (!input.value) {
+    status.textContent = metadata.documentId
+      ? `Document contains ${metadata.pageCount} pages.`
+      : `Available page markers: ${availablePages.join(', ')}`;
+
+    return;
+  }
+
+  const number = Number(input.value);
+
+  if (
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    number > metadata.pageCount
+  ) {
+    input.setCustomValidity('Page is outside the document range.');
+
+    status.textContent =
+      `Enter a valid page from 1 to ${metadata.pageCount}.`;
+
+    status.className = 'blocked';
+    return;
+  }
+
+  const evidence = metadata.pages.find(
+    item => item.page === number
+  );
+
+  if (!evidence) {
+    input.setCustomValidity('Referenced page does not exist.');
+    status.textContent = 'Referenced page does not exist.';
+    status.className = 'blocked';
+    return;
+  }
+
+  if (evidence.status === 'EXTRACTED') {
+    status.textContent =
+      `Page ${number}: Text evidence available.`;
+
+    status.className = 'status-complete';
+    return;
+  }
+
+  status.textContent = evidence.status === 'NO_EXTRACTABLE_TEXT'
+    ? `Page ${number}: No extractable text.`
+    : `Page ${number}: Text extraction failed.`;
+
+  status.className = 'blocked';
+}
+
+function synchronizeEditorAmendmentControls() {
+  const required = $('editor-amendment-required').checked;
+  const fields = $('editor-amendment-fields');
+  const status = $('editor-amendment-status');
+
+  fields.hidden = !required;
+  fields.disabled = !required;
+
+  if (!required) {
+    status.textContent =
+      'Amendment evidence is not included in the current draft. ' +
+      'Any entered amendment details are retained until the draft is reset.';
+
+    return;
+  }
+
+  const name = $('editor-amendment-file').value;
+  const metadata = editorPageMetadata(name);
+
+  if (!name) {
+    status.textContent =
+      'Identify the applicable amendment, including any missing document.';
+
+  } else if (!metadata) {
+    status.textContent =
+      'Referenced amendment evidence is unavailable. ' +
+      'The applicable deadline may remain unresolved.';
+
+  } else {
+    status.textContent =
+      'Amendment selected. Verify the exact excerpt and applicable deadline.';
+  }
+
+  updateEditorPageConstraints('amendment');
+}
+
+let editorEditingId = null;
+let editorEditingSnapshot = null;
+
+function removeObligation(id) {
+  if (busy || pdfBusy) {
+    throw Error('Wait for the current operation to finish.');
+  }
+
+  if (!editorStateValid) {
+    throw Error('Correct the existing obligation input first.');
+  }
+
+  if (editorEditingId !== null) {
+    throw Error('Save or cancel the current edit before removing obligations.');
+  }
+
+  const existing = editorObligations.find(
+    item => item.id === id
+  );
+
+  if (!existing) {
+    throw Error('Obligation no longer exists.');
+  }
+
+  const confirmed = window.confirm(
+    `Remove obligation ${existing.id}?\n\n` +
+    `${existing.title}\n\n` +
+    'This removes the obligation candidate from the current review. ' +
+    'Original evidence documents will not be deleted.'
+  );
+
+  if (!confirmed) {
+    $('editor-feedback').textContent =
+      'Removal cancelled. Existing obligations unchanged.';
+
+    return;
+  }
+
+  const next = structuredClone(
+    editorObligations.filter(
+      item => item.id !== id
+    )
+  );
+
+  writeEditorObligations(next);
+
+  $('editor-feedback').textContent =
+    `Obligation removed: ${id}`;
+}
+
+const editorDraftEvidence = new Map();
+
+function currentDraftEvidenceIdentity(prefix) {
+  const selector = $(`editor-${prefix}-file`);
+  const name = selector.value;
+
+  if (!name) {
+    return null;
+  }
+
+  const record = editorDocumentOptions().get(name);
+
+  if (!record) {
+    return {
+      name,
+      type: 'UNAVAILABLE',
+      documentId: null
+    };
+  }
+
+  if (record.conflict) {
+    return {
+      name,
+      type: 'CONFLICT',
+      documentId: null
+    };
+  }
+
+  return {
+    name,
+    type: record.documentId ? 'PDF' : 'TEXT',
+    documentId: record.documentId || null
+  };
+}
+
+function captureDraftEvidenceIdentity(prefix) {
+  const identity = currentDraftEvidenceIdentity(prefix);
+
+  if (identity) {
+    editorDraftEvidence.set(prefix, identity);
+  } else {
+    editorDraftEvidence.delete(prefix);
+  }
+}
+
+function validateDraftEvidenceIdentities() {
+  for (const prefix of ['base', 'amendment']) {
+    if (
+      prefix === 'amendment' &&
+      !$('editor-amendment-required').checked
+    ) {
+      continue;
+    }
+
+    const current = currentDraftEvidenceIdentity(prefix);
+
+    if (!current) {
+      continue;
+    }
+
+    if (current.type === 'CONFLICT') {
+      throw Error(
+        'Conflicting evidence selection. Resolve the document conflict.'
+      );
+    }
+
+    const captured = editorDraftEvidence.get(prefix);
+
+    if (!captured) {
+      throw Error(
+        `Select the ${prefix === 'base' ? 'agreement' : 'amendment'} ` +
+        'evidence again before saving.'
+      );
+    }
+
+    if (
+      captured.name !== current.name ||
+      captured.type !== current.type ||
+      captured.documentId !== current.documentId
+    ) {
+      throw Error(
+        `The ${prefix === 'base' ? 'agreement' : 'amendment'} ` +
+        'evidence identity changed during draft preparation. ' +
+        'Cancel the draft and select the evidence again.'
+      );
+    }
+  }
+}
+
+function beginObligationEdit(id) {
+  if (busy || pdfBusy || !editorStateValid) {
+    throw Error('The obligation editor is currently unavailable.');
+  }
+
+  if (editorEditingId !== null) {
+    throw Error('Save or cancel the current edit first.');
+  }
+
+  const item = editorObligations.find(
+    obligation => obligation.id === id
+  );
+
+  if (!item) {
+    throw Error('Obligation no longer exists.');
+  }
+
+  resetObligationDraft();
+
+  editorEditingId = id;
+  editorEditingSnapshot = JSON.stringify(item);
+
+  $('editor-id').value = item.id;
+  $('editor-id').readOnly = true;
+  $('editor-title').value = item.title;
+
+  synchronizeEditorDocumentSelectors();
+
+  $('editor-base-file').value = item.base.file;
+  $('editor-base-page').value = item.base.page ?? '';
+  $('editor-base-quote').value = item.base.quote ?? '';
+
+  $('editor-amendment-required').checked =
+    Boolean(item.amendment);
+
+  if (item.amendment) {
+    $('editor-amendment-file').value =
+      item.amendment.file;
+
+    $('editor-amendment-page').value =
+      item.amendment.page ?? '';
+
+    $('editor-amendment-quote').value =
+      item.amendment.quote ?? '';
+  }
+
+  $('editor-deadline').value =
+    item.proposedDeadline || '';
+
+  synchronizeEditorPageConstraints();
+
+  captureDraftEvidenceIdentity('base');
+  captureDraftEvidenceIdentity('amendment');
+
+  $('editor-save').textContent = 'Save changes';
+
+  $('editor-feedback').textContent =
+    `Editing obligation: ${id}`;
+
+  $('editor-title').focus();
+}
+
+function protectAmendmentEvidence(existing, candidate) {
+  const previous = existing.amendment;
+  const proposed = candidate.amendment;
+
+  if (!previous) {
+    return true;
+  }
+
+  if (!proposed) {
+    throw Error(
+      'Existing amendment evidence cannot be removed in this step.'
+    );
+  }
+
+  if (
+    previous.page != null &&
+    proposed.page == null
+  ) {
+    throw Error(
+      'Existing amendment page evidence cannot be cleared.'
+    );
+  }
+
+  if (
+    typeof previous.quote === 'string' &&
+    previous.quote.trim() &&
+    (
+      typeof proposed.quote !== 'string' ||
+      !proposed.quote.trim()
+    )
+  ) {
+    throw Error(
+      'Existing amendment excerpt cannot be cleared.'
+    );
+  }
+
+  const changes = [];
+
+  if (previous.file !== proposed.file) {
+    changes.push(
+      `Document: ${previous.file} -> ${proposed.file}`
+    );
+  }
+
+  if (
+    (previous.page ?? null) !==
+    (proposed.page ?? null)
+  ) {
+    changes.push(
+      `Page: ${previous.page ?? 'Unspecified'} -> ` +
+      `${proposed.page ?? 'Unspecified'}`
+    );
+  }
+
+  if (
+    (previous.quote ?? '') !==
+    (proposed.quote ?? '')
+  ) {
+    changes.push('Contractual excerpt changed.');
+  }
+
+  if (!changes.length) {
+    return true;
+  }
+
+  return window.confirm(
+    `Change amendment evidence for ${existing.id}?\n\n` +
+    changes.join('\n') +
+    '\n\nThe amended evidence requires fresh citation verification. ' +
+    'Previous review results will be invalidated.'
+  );
+}
+
+function saveObligationEdit() {
+  if (busy || pdfBusy) {
+    throw Error('Wait for the current operation to finish.');
+  }
+
+  if (!editorStateValid) {
+    throw Error('Correct the existing obligation input first.');
+  }
+
+  const index = editorObligations.findIndex(
+    item => item.id === editorEditingId
+  );
+
+  if (index < 0) {
+    throw Error('Obligation no longer exists. Cancel this draft.');
+  }
+
+  const existing = editorObligations[index];
+
+  if (JSON.stringify(existing) !== editorEditingSnapshot) {
+    throw Error('Obligation changed during editing. Cancel and reopen it.');
+  }
+
+  const candidate = readObligationDraft();
+
+  if (candidate.id !== editorEditingId) {
+    throw Error('Existing obligation identifiers cannot be changed.');
+  }
+
+  if (!protectAmendmentEvidence(existing, candidate)) {
+    $('editor-feedback').textContent =
+      'Amendment change cancelled. Existing obligation unchanged.';
+
+    return;
+  }
+
+  const next = structuredClone(editorObligations);
+
+  next[index] = {
+    ...existing,
+    ...candidate,
+    base: {
+      ...existing.base,
+      ...candidate.base
+    }
+  };
+
+  if (candidate.amendment) {
+    next[index].amendment = {
+      ...existing.amendment,
+      ...candidate.amendment
+    };
+  }
+
+  writeEditorObligations(next);
+
+  const savedId = candidate.id;
+
+  resetObligationDraft();
+
+  $('editor-feedback').textContent =
+    `Obligation updated: ${savedId}`;
+}
+
+function hasPendingObligationDraft() {
+  if (editorEditingId !== null) {
+    return true;
+  }
+
+  if ($('editor-amendment-required').checked) {
+    return true;
+  }
+
+  return [
+    'editor-id',
+    'editor-title',
+    'editor-base-file',
+    'editor-base-page',
+    'editor-base-quote',
+    'editor-amendment-file',
+    'editor-missing-amendment',
+    'editor-amendment-page',
+    'editor-amendment-quote',
+    'editor-deadline'
+  ].some(id => $(id).value !== '');
+}
+
+function confirmObligationDraftDiscard() {
+  if (!hasPendingObligationDraft()) {
+    return true;
+  }
+
+  return window.confirm(
+    'An unfinished obligation draft exists.\n\n' +
+    'Loading the fictional credit file will discard this draft. ' +
+    'Continue?'
+  );
+}
+
+function resetObligationDraft() {
+  editorDraftEvidence.clear();
+  editorEditingId = null;
+  editorEditingSnapshot = null;
+  $('editor-id').readOnly = false;
+
+  for (const id of [
+    'editor-id',
+    'editor-title',
+    'editor-base-file',
+    'editor-base-page',
+    'editor-base-quote',
+    'editor-amendment-file',
+    'editor-missing-amendment',
+    'editor-amendment-page',
+    'editor-amendment-quote',
+    'editor-deadline'
+  ]) {
+    $(id).value = '';
+  }
+
+  $('editor-amendment-required').checked = false;
+  $('editor-save').textContent = 'Add obligation';
+
+  synchronizeEditorDocumentSelectors();
+
+  $('editor-feedback').textContent = '';
+}
+
+function readObligationDraft() {
+  validateDraftEvidenceIdentities();
+  const id = $('editor-id').value.trim();
+  const title = $('editor-title').value.trim();
+  const file = $('editor-base-file').value;
+  const page = $('editor-base-page').value;
+  const quote = $('editor-base-quote').value;
+
+  if (!id) {
+    throw Error('Enter an obligation identifier.');
+  }
+
+  if (!title) {
+    throw Error('Enter an obligation title.');
+  }
+
+  if (!file) {
+    throw Error('Select an agreement document.');
+  }
+
+  const pageNumber = Number(page);
+
+  if (
+    !page ||
+    !Number.isSafeInteger(pageNumber) ||
+    pageNumber < 1
+  ) {
+    throw Error('Enter a valid agreement page number.');
+  }
+
+  if (!quote.trim()) {
+    throw Error('Enter the contractual excerpt.');
+  }
+
+  const base = {
+    file,
+    page: pageNumber,
+    quote
+  };
+
+  const amendment = editorAmendmentDraft();
+
+  if (amendment && !amendment.file) {
+    throw Error('Identify the applicable amendment.');
+  }
+
+  if (
+    amendment &&
+    amendment.page !== undefined &&
+    (
+      !Number.isSafeInteger(amendment.page) ||
+      amendment.page < 1
+    )
+  ) {
+    throw Error('Enter a valid amendment page number.');
+  }
+
+  return {
+    id,
+    title,
+    base,
+    ...(amendment ? { amendment } : {}),
+    proposedDeadline: $('editor-deadline').value
+  };
+}
+
+function writeEditorObligations(items) {
+  commitObligationState(items);
+}
+
+function addObligationFromDraft() {
+  if (busy || pdfBusy) {
+    throw Error('Wait for the current operation to finish.');
+  }
+
+  if (!editorStateValid) {
+    throw Error('Correct the existing obligation input first.');
+  }
+
+  const candidate = readObligationDraft();
+
+  if (
+    editorObligations.some(
+      item => item.id === candidate.id
+    )
+  ) {
+    throw Error(
+      `Duplicate obligation identifier: ${candidate.id}`
+    );
+  }
+
+  const next = [
+    ...structuredClone(editorObligations),
+    candidate
+  ];
+
+  writeEditorObligations(next);
+
+  resetObligationDraft();
+
+  $('editor-feedback').textContent =
+    `Obligation added: ${candidate.id}`;
+}
+
+function initializeObligationEditor() {
+  for (const prefix of ['base', 'amendment']) {
+    $(`editor-${prefix}-file`).addEventListener(
+      'change',
+      () => captureDraftEvidenceIdentity(prefix)
+    );
+  }
+
+  $('editor-register-missing').addEventListener('click', () => {
+    try {
+      registerMissingAmendment();
+    } catch (error) {
+      $('editor-feedback').textContent = error.message;
+    }
+  });
+
+  $('obligation-editor-fields').disabled = false;
+  $('obligations').readOnly = true;
+
+  $('obligation-preview-notice').textContent =
+    'Add, edit or remove obligation candidates using the editor. ' +
+    'All candidates require citation verification. ' +
+    'Removal requires explicit confirmation.';
+
+  $('editor-save').addEventListener('click', () => {
+    try {
+      if (editorEditingId === null) {
+        addObligationFromDraft();
+      } else {
+        saveObligationEdit();
+      }
+    } catch (error) {
+      $('editor-feedback').textContent = error.message;
+    }
+  });
+
+  $('editor-cancel').addEventListener('click', () => {
+    if (busy || pdfBusy) return;
+
+    resetObligationDraft();
+
+    $('editor-feedback').textContent =
+      'Draft cleared. Existing obligations unchanged.';
+  });
+}
+
+function registerMissingAmendment() {
+  if (busy || pdfBusy || !editorStateValid) {
+    throw Error('The obligation editor is currently unavailable.');
+  }
+
+  if (!$('editor-amendment-required').checked) {
+    throw Error('Enable amendment evidence first.');
+  }
+
+  const input = $('editor-missing-amendment');
+  const name = input.value.trim();
+
+  if (
+    !name ||
+    name.length > 255 ||
+    /[\\/:*?"<>|\x00-\x1f\x7f]/.test(name) ||
+    !/\.(pdf|txt)$/i.test(name)
+  ) {
+    throw Error(
+      'Enter a valid missing amendment filename ending in .pdf or .txt.'
+    );
+  }
+
+  if (editorDocumentOptions().has(name)) {
+    throw Error(
+      'This document is already available or has conflicting evidence. ' +
+      'Use the document selector.'
+    );
+  }
+
+  const selector = $('editor-amendment-file');
+  const previous = selector.value;
+
+  if (previous && previous !== name) {
+    const confirmed = window.confirm(
+      `Replace the current draft amendment reference?\n\n` +
+      `${previous} -> ${name}\n\n` +
+      'The new amendment remains unavailable and requires verification.'
+    );
+
+    if (!confirmed) {
+      $('editor-feedback').textContent =
+        'Missing amendment registration cancelled.';
+
+      return;
+    }
+  }
+
+  let option = Array.from(selector.options).find(
+    item => item.value === name
+  );
+
+  if (!option) {
+    option = add(
+      'option',
+      `${name} [Evidence unavailable]`,
+      selector
+    );
+
+    option.value = name;
+    option.dataset.available = 'false';
+  }
+
+  selector.value = name;
+
+  captureDraftEvidenceIdentity('amendment');
+
+  input.value = '';
+
+  synchronizeEditorPageConstraints();
+
+  $('editor-feedback').textContent =
+    `Missing amendment registered: ${name}. ` +
+    'Evidence verification remains outstanding.';
+}
+
+function editorAmendmentDraft() {
+  if (!$('editor-amendment-required').checked) {
+    return null;
+  }
+
+  const file = $('editor-amendment-file').value;
+  const page = $('editor-amendment-page').value;
+  const quote = $('editor-amendment-quote').value;
+
+  const draft = { file };
+
+  if (page !== '') {
+    draft.page = Number(page);
+  }
+
+  if (quote !== '') {
+    draft.quote = quote;
+  }
+
+  return draft;
+}
+
+function synchronizeEditorPageConstraints() {
+  updateEditorPageConstraints('base');
+  updateEditorPageConstraints('amendment');
+  synchronizeEditorAmendmentControls();
+}
+
+function synchronizeEditorDocumentSelectors() {
+  populateEditorDocumentSelector(
+    'editor-base-file',
+    editorObligations.map(item => item.base.file)
+  );
+
+  populateEditorDocumentSelector(
+    'editor-amendment-file',
+    editorObligations
+      .filter(item => item.amendment)
+      .map(item => item.amendment.file)
+  );
+
+  synchronizeEditorPageConstraints();
+}
+
+let editorObligations = [];
+let editorStateValid = true;
+
+function renderObligationRegister() {
+  const body = $('editor-register-body');
+
+  body.replaceChildren();
+
+  $('editor-summary').textContent = editorStateValid
+    ? `${editorObligations.length} obligation candidates`
+    : 'Obligation input requires correction.';
+
+  if (!editorStateValid || !editorObligations.length) {
+    const row = add('tr', '', body);
+
+    const cell = add(
+      'td',
+      editorStateValid
+        ? 'No obligations recorded.'
+        : 'Correct the obligation input before continuing.',
+      row
+    );
+
+    cell.colSpan = 6;
+    return;
+  }
+
+  for (const obligation of editorObligations) {
+    const row = add('tr', '', body);
+
+    add('td', obligation.id, row);
+    add('td', obligation.title, row);
+
+    const agreement = obligation.base;
+
+    add(
+      'td',
+      agreement.file +
+        (agreement.page ? ` · Page ${agreement.page}` : ''),
+      row
+    );
+
+    const amendment = obligation.amendment;
+
+    add(
+      'td',
+      amendment
+        ? amendment.file +
+          (amendment.page
+            ? ` · Page ${amendment.page}`
+            : ' · Evidence pending')
+        : 'Not specified',
+      row
+    );
+
+    add(
+      'td',
+      obligation.proposedDeadline || 'Unresolved',
+      row
+    );
+
+    const actions = add('td', '', row);
+    const editButton = add('button', 'Edit', actions);
+
+    editButton.type = 'button';
+    editButton.disabled = busy || pdfBusy;
+    editButton.dataset.obligationId = obligation.id;
+
+    editButton.setAttribute(
+      'aria-label',
+      `Edit ${obligation.id}`
+    );
+
+    editButton.addEventListener('click', () => {
+      try {
+        beginObligationEdit(obligation.id);
+      } catch (error) {
+        $('editor-feedback').textContent = error.message;
+      }
+    });
+
+    const removeButton = add(
+      'button',
+      'Remove',
+      actions
+    );
+
+    removeButton.type = 'button';
+    removeButton.disabled = busy || pdfBusy;
+    removeButton.className = 'obligation-remove';
+    removeButton.dataset.removeObligationId = obligation.id;
+
+    removeButton.setAttribute(
+      'aria-label',
+      `Remove ${obligation.id}`
+    );
+
+    removeButton.addEventListener('click', () => {
+      try {
+        removeObligation(obligation.id);
+      } catch (error) {
+        $('editor-feedback').textContent = error.message;
+      }
+    });
+  }
+}
+
+function validateObligationCandidates(parsed) {
+  if (!Array.isArray(parsed)) {
+    throw Error('Obligation candidates must be an array.');
+  }
+
+  const seen = new Set();
+
+  for (const item of parsed) {
+    if (
+      !item ||
+      typeof item.id !== 'string' ||
+      !item.id.trim() ||
+      typeof item.title !== 'string' ||
+      !item.title.trim() ||
+      !item.base ||
+      typeof item.base.file !== 'string' ||
+      !item.base.file.trim()
+    ) {
+      throw Error('Invalid obligation candidate structure.');
+    }
+
+    if (seen.has(item.id)) {
+      throw Error(`Duplicate obligation identifier: ${item.id}`);
+    }
+
+    seen.add(item.id);
+
+    if (
+      item.amendment != null &&
+      (
+        typeof item.amendment.file !== 'string' ||
+        !item.amendment.file.trim()
+      )
+    ) {
+      throw Error('Invalid amendment evidence structure.');
+    }
+
+    if (
+      item.proposedDeadline != null &&
+      typeof item.proposedDeadline !== 'string'
+    ) {
+      throw Error('Invalid proposed deadline.');
+    }
+  }
+
+  return structuredClone(parsed);
+}
+
+function invalidateObligationReview() {
+  results = [];
+  $('results').replaceChildren();
+  $('feedback').textContent = '';
+}
+
+function commitObligationState(items) {
+  const validated = validateObligationCandidates(items);
+
+  editorObligations = validated;
+  editorStateValid = true;
+
+  $('obligations').value =
+    JSON.stringify(editorObligations, null, 2);
+
+  $('editor-feedback').textContent = '';
+
+  invalidateObligationReview();
+  renderObligationRegister();
+  synchronizeEditorDocumentSelectors();
+}
+
+function synchronizeObligationState() {
+  try {
+    const raw = $('obligations').value.trim();
+    const parsed = raw ? JSON.parse(raw) : [];
+
+    editorObligations =
+      validateObligationCandidates(parsed);
+
+    editorStateValid = true;
+    $('editor-feedback').textContent = '';
+
+  } catch (error) {
+    editorStateValid = false;
+
+    $('editor-feedback').textContent =
+      error.message +
+      ' Last valid obligation state retained.';
+  }
+
+  renderObligationRegister();
+  synchronizeEditorDocumentSelectors();
+}
+
+function getReviewObligationSnapshot() {
+  if (!editorStateValid) {
+    throw Error(
+      'Correct the obligation input before verifying citations.'
+    );
+  }
+
+  const raw = $('obligations').value.trim();
+  const mirror = raw ? JSON.parse(raw) : [];
+
+  if (
+    JSON.stringify(mirror) !==
+    JSON.stringify(editorObligations)
+  ) {
+    throw Error(
+      'Obligation input is out of synchronization.'
+    );
+  }
+
+  if (!editorObligations.length) {
+    throw Error('Add at least one obligation before review.');
+  }
+
+  return validateObligationCandidates(editorObligations);
+}
+
 let results = [];
 let busy = false;
 
@@ -221,6 +1870,7 @@ function add(tag, text, parent) {
 }
 
 function showDocuments() {
+  synchronizeEditorDocumentSelectors();
   const selected = [
     ...documents,
     ...selectedPdfDocuments.values()
@@ -343,35 +1993,159 @@ function render() {
   }
 }
 
-async function run(action) {
-  if (busy) return;
-  busy = true;
-  for (const id of ['sample', 'documents', 'obligations', 'review']) $(id).disabled = true;
-  results = [];
-  $('results').replaceChildren();
-  $('feedback').textContent = '';
+function freezeReviewSnapshot(value) {
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    !Object.isFrozen(value)
+  ) {
+    for (const child of Object.values(value)) {
+      freezeReviewSnapshot(child);
+    }
+
+    Object.freeze(value);
+  }
+
+  return value;
+}
+
+let pdfSelectionRevision = 0;
+
+function createReviewRequestSnapshot() {
+  const obligations = getReviewObligationSnapshot();
+
+  const evidence = structuredClone(
+    reviewDocuments()
+  );
+
+  const pdfSelections = structuredClone(
+    Array.from(selectedPdfDocuments.entries())
+  );
+
+  const payload = {
+    documents: evidence,
+    obligations
+  };
+
+  const requestBody = JSON.stringify(payload);
+
+  return freezeReviewSnapshot({
+    payload,
+    pdfSelections,
+    pdfSelectionRevision,
+    requestBody
+  });
+}
+
+function isReviewSnapshotCurrent(snapshot) {
   try {
-    await action();
-  } catch (error) {
-    $('feedback').textContent = error.message;
-  } finally {
-    busy = false;
-    for (const id of ['sample', 'documents', 'obligations', 'review']) $(id).disabled = false;
+    const current = createReviewRequestSnapshot();
+
+    return (
+      snapshot.pdfSelectionRevision === current.pdfSelectionRevision &&
+      snapshot.requestBody === current.requestBody &&
+      JSON.stringify(snapshot.pdfSelections) ===
+        JSON.stringify(current.pdfSelections)
+    );
+
+  } catch {
+    return false;
   }
 }
 
-$('sample').onclick = () => run(async () => {
+function rejectStaleReviewResponse() {
+  invalidateObligationReview();
+
+  $('feedback').textContent =
+    'Review results discarded because the obligation ' +
+    'or contractual evidence state changed. ' +
+    'Verify citations again.';
+}
+
+function synchronizeExecutionControls() {
+  const locked = busy || pdfBusy;
+
+  for (const id of [
+    'sample',
+    'documents',
+    'obligations',
+    'review',
+    'pdf-files',
+    'pdf-import',
+    'pdf-refresh',
+    'obligation-editor-fields'
+  ]) {
+    $(id).disabled = locked;
+  }
+
+  for (const control of document.querySelectorAll(
+    '#pdf-register-body input[type="checkbox"], ' +
+    '#editor-register-body button'
+  )) {
+    control.disabled = locked;
+  }
+}
+
+async function run(action, { invalidateReview = true } = {}) {
+  if (busy || pdfBusy) return;
+
+  busy = true;
+
+  try {
+    synchronizeExecutionControls();
+
+    if (invalidateReview) {
+      invalidateObligationReview();
+    }
+
+    await action();
+
+  } catch (error) {
+    $('feedback').textContent = error.message;
+
+  } finally {
+    busy = false;
+    synchronizeExecutionControls();
+  }
+}
+
+$('sample').onclick = () => {
+  if (busy || pdfBusy) {
+    return;
+  }
+
+  if (!confirmObligationDraftDiscard()) {
+    $('editor-feedback').textContent =
+      'Sample reload cancelled. Existing draft retained.';
+    return;
+  }
+
+  return run(async () => {
   const response = await fetch('/sample');
   if (!response.ok) throw Error('Could not load the fictional credit file.');
   const sample = await response.json();
-  selectedPdfDocuments.clear();
+  const pdfRegister = await fetchPdfRegister();
+  const sampleObligations = JSON.stringify(sample.obligations, null, 2);
+
+  invalidateObligationReview();
+  if (selectedPdfDocuments.size > 0) {
+    selectedPdfDocuments.clear();
+    pdfSelectionRevision += 1;
+  }
   documents = sample.documents;
-  await refreshPdfRegister();
+  renderPdfRegister(pdfRegister);
   $('documents').value = '';
-  $('obligations').value = JSON.stringify(sample.obligations, null, 2);
+  $('obligations').value = sampleObligations;
+  synchronizeObligationState();
   showDocuments();
   $('feedback').textContent = 'Fictional credit file loaded.';
-});
+
+    resetObligationDraft();
+
+    $('editor-feedback').textContent =
+      'Fictional credit file loaded. Obligation editor ready.';
+  }, { invalidateReview: false });
+};
 
 $('documents').onchange = () => run(async () => {
   documents = [];
@@ -385,23 +2159,91 @@ $('documents').onchange = () => run(async () => {
 });
 
 $('obligations').oninput = () => {
-  results = [];
-  $('results').replaceChildren();
-  $('feedback').textContent = '';
+  $('obligations').value =
+    JSON.stringify(editorObligations, null, 2);
+
+  $('editor-feedback').textContent =
+    'Technical obligation data is read-only. ' +
+    'Use the interactive obligation editor.';
 };
 
+function isValidReviewResponse(data, obligations) {
+  const isObject = value =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+  const hasText = value =>
+    typeof value === 'string' && value.trim().length > 0;
+  const isCitation = value =>
+    isObject(value) && hasText(value.status) &&
+    (value.status !== 'VERIFIED' || hasText(value.quote));
+
+  if (!Array.isArray(data) || data.length !== obligations.length) {
+    return false;
+  }
+
+  const evidenceKeys = new Set();
+  return data.every((finding, index) => {
+    const obligation = obligations[index];
+    if (
+      !isObject(finding) ||
+      finding.id !== obligation.id.trim() ||
+      finding.title !== obligation.title.trim() ||
+      !isCitation(finding.base) ||
+      (obligation.amendment ? !isCitation(finding.amendment) : finding.amendment !== null) ||
+      !hasText(finding.evidenceKey) ||
+      evidenceKeys.has(finding.evidenceKey)
+    ) {
+      return false;
+    }
+
+    evidenceKeys.add(finding.evidenceKey);
+    if (finding.deadline === null) return true;
+
+    const applicable = finding.amendment ?? finding.base;
+    const deadline = finding.deadline;
+    return (
+      typeof deadline === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(deadline) &&
+      deadline === obligation.proposedDeadline &&
+      finding.base.status === 'VERIFIED' &&
+      applicable.status === 'VERIFIED' &&
+      applicable.quote.includes(deadline)
+    );
+  });
+}
+
 $('review').onclick = () => run(async () => {
-  const obligations = JSON.parse($('obligations').value);
+  const snapshot = createReviewRequestSnapshot();
+
   const response = await fetch('/review', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ documents: reviewDocuments(), obligations })
+    body: snapshot.requestBody
   });
-  const data = await response.json();
-  if (!response.ok) throw Error(data.error);
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    data = undefined;
+  }
+
+  if (!isReviewSnapshotCurrent(snapshot)) {
+    rejectStaleReviewResponse();
+    return;
+  }
+
+  if (!response.ok) {
+    throw Error(data?.error || 'Citation verification failed.');
+  }
+
+  if (!isValidReviewResponse(data, snapshot.payload.obligations)) {
+    throw Error('Invalid citation verification response.');
+  }
+
   results = data;
   render();
-  $('feedback').textContent = `${results.length} obligations checked.`;
+
+  $('feedback').textContent =
+    `${results.length} obligations checked.`;
 });
 
 let pdfBusy = false;
@@ -804,6 +2646,7 @@ $('pdf-zoom-reset').onclick = () =>
 updatePdfControls();
 
 function renderPdfRegister(records) {
+  editorPdfRecords = structuredClone(records);
   let selectionChanged = false;
 
   for (const [name, selected] of selectedPdfDocuments) {
@@ -812,6 +2655,7 @@ function renderPdfRegister(records) {
       record.name === name
     )) {
       selectedPdfDocuments.delete(name);
+      pdfSelectionRevision += 1;
       selectionChanged = true;
     }
   }
@@ -831,6 +2675,8 @@ function renderPdfRegister(records) {
   ) {
     closeOriginalPdf();
   }
+
+  synchronizeEditorDocumentSelectors();
 
   const body = $('pdf-register-body');
   body.replaceChildren();
@@ -864,6 +2710,7 @@ function renderPdfRegister(records) {
     const checkbox = add('input', '', selection);
 
     checkbox.type = 'checkbox';
+    checkbox.disabled = busy || pdfBusy;
     checkbox.style.width = 'auto';
     checkbox.checked =
       selectedPdfDocuments.get(record.name)?.documentId ===
@@ -891,16 +2738,20 @@ function renderPdfRegister(records) {
           return;
         }
 
-        selectedPdfDocuments.set(record.name, {
-          name: record.name,
-          documentId: record.documentId
-        });
+        if (selectedPdfDocuments.get(record.name)?.documentId !== record.documentId) {
+          selectedPdfDocuments.set(record.name, {
+            name: record.name,
+            documentId: record.documentId
+          });
+          pdfSelectionRevision += 1;
+        }
 
       } else if (
         selectedPdfDocuments.get(record.name)?.documentId ===
         record.documentId
       ) {
         selectedPdfDocuments.delete(record.name);
+        pdfSelectionRevision += 1;
       }
 
       results = [];
@@ -989,7 +2840,7 @@ function renderPdfRegister(records) {
   }
 }
 
-async function refreshPdfRegister() {
+async function fetchPdfRegister() {
   const response = await fetch('/pdf/documents', {
     cache: 'no-store'
   });
@@ -1000,31 +2851,31 @@ async function refreshPdfRegister() {
     throw Error(data.error || 'Could not retrieve PDF register.');
   }
 
-  renderPdfRegister(data);
+  return data;
+}
+
+async function refreshPdfRegister() {
+  renderPdfRegister(await fetchPdfRegister());
 }
 
 async function runPdfAction(action) {
-  if (pdfBusy) return;
+  if (busy || pdfBusy) return;
 
   pdfBusy = true;
 
-  const controls = [
-    'pdf-files',
-    'pdf-import',
-    'pdf-refresh'
-  ];
-
-  for (const id of controls) $(id).disabled = true;
-
-  $('pdf-feedback').textContent = '';
-
   try {
+    synchronizeExecutionControls();
+
+    $('pdf-feedback').textContent = '';
+
     await action();
+
   } catch (error) {
     $('pdf-feedback').textContent = error.message;
+
   } finally {
     pdfBusy = false;
-    for (const id of controls) $(id).disabled = false;
+    synchronizeExecutionControls();
   }
 }
 
@@ -1099,7 +2950,33 @@ $('pdf-import').onclick = () => runPdfAction(async () => {
     [summary, ...failures].join(' — ');
 });
 
+$('editor-amendment-required').addEventListener(
+  'change',
+  synchronizeEditorAmendmentControls
+);
+
+$('editor-amendment-file').addEventListener(
+  'change',
+  synchronizeEditorAmendmentControls
+);
+
+for (const prefix of ['base', 'amendment']) {
+  $(`editor-${prefix}-file`).addEventListener(
+    'change',
+    () => updateEditorPageConstraints(prefix)
+  );
+
+  $(`editor-${prefix}-page`).addEventListener(
+    'input',
+    () => updateEditorPageConstraints(prefix)
+  );
+}
+
 showDocuments();
+
+synchronizeObligationState();
+
+initializeObligationEditor();
 
 runPdfAction(refreshPdfRegister);
 </script>
