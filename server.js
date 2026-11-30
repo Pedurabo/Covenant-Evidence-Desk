@@ -5,6 +5,10 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { PdfRepository } = require('./pdf-repository');
+const { MAX_PDF_BYTES } = require('./pdf-extractor');
+
+const pdfRepository = new PdfRepository();
 
 const port = 4176;
 const host = `127.0.0.1:${port}`;
@@ -174,6 +178,117 @@ if (process.argv.includes('--test')) {
         return send(200, readFileSync(pagePath, 'utf8'), 'text/html; charset=utf-8');
       }
       if (request.method === 'GET' && request.url === '/sample') return send(200, sample);
+      if (
+        request.method === 'GET' &&
+        request.url === '/pdf/documents'
+      ) {
+        return send(200, pdfRepository.list());
+      }
+
+      const pdfRoute = /^\/pdf\/documents\/([a-f0-9]{64})(\/original)?$/
+        .exec(request.url);
+
+      if (request.method === 'GET' && pdfRoute) {
+        const documentId = pdfRoute[1];
+        const record = pdfRepository.describe(documentId);
+
+        if (!record) {
+          return send(404, {
+            error: 'PDF document not found.'
+          });
+        }
+
+        if (!pdfRoute[2]) {
+          return send(200, record);
+        }
+
+        const bytes = pdfRepository.original(documentId);
+
+        response.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Content-Length': bytes.length,
+          'Content-Disposition': 'inline',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'SAMEORIGIN'
+        });
+
+        return response.end(bytes);
+      }
+
+      if (
+        request.method === 'POST' &&
+        request.url === '/pdf/import'
+      ) {
+        if (
+          request.headers.origin !== origin ||
+          request.headers['content-type'] !== 'application/pdf'
+        ) {
+          return send(403, {
+            error: 'Submit PDF imports from the local app.'
+          });
+        }
+
+        const encodedName = request.headers['x-document-name'];
+
+        if (
+          typeof encodedName !== 'string' ||
+          !encodedName.length
+        ) {
+          return send(400, {
+            error: 'PDF filename is required.'
+          });
+        }
+
+        const name = decodeURIComponent(encodedName);
+
+        const declaredSize = Number(
+          request.headers['content-length'] || 0
+        );
+
+        if (declaredSize > MAX_PDF_BYTES) {
+          request.resume();
+
+          return send(413, {
+            error: 'PDF exceeds the import limit.'
+          });
+        }
+
+        const pdfChunks = [];
+        let pdfSize = 0;
+        let exceeded = false;
+
+        for await (const chunk of request) {
+          if (exceeded) continue;
+
+          pdfSize += chunk.length;
+
+          if (pdfSize > MAX_PDF_BYTES) {
+            exceeded = true;
+            pdfChunks.length = 0;
+            continue;
+          }
+
+          pdfChunks.push(chunk);
+        }
+
+        if (exceeded) {
+          return send(413, {
+            error: 'PDF exceeds the import limit.'
+          });
+        }
+
+        const record = await pdfRepository.import(
+          name,
+          Buffer.concat(pdfChunks)
+        );
+
+        return send(
+          record.duplicate ? 200 : 201,
+          record
+        );
+      }
+
       if (request.method !== 'POST' || request.url !== '/review') {
         return send(404, { error: 'Unknown route.' });
       }
