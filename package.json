@@ -10,5 +10,8 @@
   "author": "",
   "license": "ISC",
   "description": "Local covenant evidence verification and reporting workspace",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  }
 }
