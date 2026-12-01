@@ -1,0 +1,19 @@
+name: Backend CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Run backend tests
+        run: node --test tests/document-register.test.js tests/fingerprint.test.js tests/pdf-extractor.test.js tests/pdf-repository.test.js
