@@ -143,7 +143,16 @@ function verifyCitation(citation, documents) {
   const record = { file, page: citation.page ?? null, quote: citation.quote ?? '' };
   if (!doc) return { ...record, status: 'DOCUMENT_MISSING' };
   const lines = doc.pages.get(citation.page);
-  if (!lines) return { ...record, status: 'PAGE_MISSING' };
+  if (!lines) {
+    return {
+      ...record,
+      status: 'PAGE_MISSING',
+      fingerprint: doc.fingerprint,
+      ...(doc.format === 'PDF'
+        ? { documentId: doc.documentId }
+        : {})
+    };
+  }
   if (
     doc.format === 'PDF' &&
     doc.pageStatuses.get(citation.page) !== 'EXTRACTED'
@@ -158,7 +167,14 @@ function verifyCitation(citation, documents) {
 
   const quote = typeof citation.quote === 'string' ? citation.quote.trim() : '';
   if (!quote || !lines.join('\n').includes(quote)) {
-    return { ...record, status: 'EXCERPT_UNVERIFIED' };
+    return {
+      ...record,
+      status: 'EXCERPT_UNVERIFIED',
+      fingerprint: doc.fingerprint,
+      ...(doc.format === 'PDF'
+        ? { documentId: doc.documentId }
+        : {})
+    };
   }
   return {
     ...record,
@@ -177,8 +193,104 @@ function validDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function reviewAmendmentCandidates(item, context) {
+  const { id, title, base, index, reviewAsOf } = context;
+  const isRecord = value =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+  const isPeriod = value =>
+    typeof value === 'string' && /^\d{4}-Q[1-4]$/.test(value);
+
+  if (!Array.isArray(item.amendments)) {
+    throw Error('Amendments must be an array.');
+  }
+
+  // Include the legacy field when a client sends both forms. A repeated
+  // candidate with the same verified deadline cannot create a conflict.
+  const candidates = [...item.amendments];
+  if (item.amendment != null) candidates.push(item.amendment);
+
+  const applicable = [];
+  let invalidScope = false;
+
+  for (const candidate of candidates) {
+    if (!isRecord(candidate) ||
+        !isPeriod(item.reportingPeriod) ||
+        !isPeriod(candidate.reportingPeriod)) {
+      invalidScope = true;
+      continue;
+    }
+
+    if (candidate.reportingPeriod !== item.reportingPeriod) continue;
+
+    if (Object.hasOwn(candidate, 'facilityId')) {
+      if (typeof item.facilityId !== 'string' || !item.facilityId.trim() ||
+          typeof candidate.facilityId !== 'string' || !candidate.facilityId.trim()) {
+        invalidScope = true;
+        continue;
+      }
+      if (candidate.facilityId !== item.facilityId) continue;
+    }
+
+    if (Object.hasOwn(candidate, 'effectiveDate')) {
+      if (!validDate(candidate.effectiveDate) || !validDate(reviewAsOf)) {
+        invalidScope = true;
+        continue;
+      }
+      if (reviewAsOf < candidate.effectiveDate) continue;
+    }
+
+    const citation = verifyCitation(candidate, index);
+    applicable.push({ citation, proposedDeadline: candidate.proposedDeadline });
+  }
+
+  const supportedDates = new Set();
+  let unsupportedEvidence = false;
+
+  for (const { citation, proposedDeadline } of applicable) {
+    if (citation.status === 'VERIFIED' &&
+        validDate(proposedDeadline) &&
+        citation.quote.includes(proposedDeadline)) {
+      supportedDates.add(proposedDeadline);
+    } else {
+      unsupportedEvidence = true;
+    }
+  }
+
+  let deadline = null;
+  let amendmentResolution;
+
+  if (supportedDates.size > 1) {
+    amendmentResolution = 'CONFLICTING_AMENDMENTS';
+  } else if (invalidScope) {
+    amendmentResolution = 'INVALID_AMENDMENT_SCOPE';
+  } else if (base.status !== 'VERIFIED' || unsupportedEvidence) {
+    amendmentResolution = 'UNVERIFIED_EVIDENCE';
+  } else if (applicable.length > 0) {
+    [deadline] = supportedDates;
+    amendmentResolution = 'AMENDMENT_APPLIES';
+  } else {
+    amendmentResolution = 'BASE_APPLIES';
+    if (validDate(item.proposedDeadline) && base.quote.includes(item.proposedDeadline)) {
+      deadline = item.proposedDeadline;
+    }
+  }
+
+  return {
+    id,
+    title,
+    base,
+    amendment: applicable[0]?.citation ?? null,
+    amendmentResolution,
+    deadline,
+    evidenceKey: hash(JSON.stringify([
+      id, title, base, item.facilityId, item.reportingPeriod, reviewAsOf,
+      candidates, applicable, amendmentResolution, deadline
+    ]))
+  };
+}
+
 function review(input) {
-  const { documents, obligations } = input ?? {};
+  const { documents, obligations, reviewAsOf } = input ?? {};
   if (!Array.isArray(documents) || !Array.isArray(obligations) || !obligations.length) {
     throw Error('Supply a documents array and at least one obligation candidate.');
   }
@@ -198,16 +310,58 @@ function review(input) {
     seen.add(id);
 
     const base = verifyCitation(item.base, index);
+    if (Object.hasOwn(item, 'amendments')) {
+      return reviewAmendmentCandidates(item, { id, title, base, index, reviewAsOf });
+    }
     const amendment = item.amendment ? verifyCitation(item.amendment, index) : null;
-    const applicable = amendment ?? base;
-    const date = item.proposedDeadline;
-    const ready = base.status === 'VERIFIED' && applicable.status === 'VERIFIED' &&
-      validDate(date) && applicable.quote.includes(date);
+    let applicable = amendment ?? base;
+    let date = item.proposedDeadline;
+    let scopeComplete = true;
+    let amendmentScope = null;
+
+    if (amendment && (
+      Object.hasOwn(item, 'reportingPeriod') ||
+      Object.hasOwn(item.amendment, 'reportingPeriod') ||
+      Object.hasOwn(item.amendment, 'proposedDeadline') ||
+      Object.hasOwn(item.amendment, 'effectiveDate')
+    )) {
+      const period = item.reportingPeriod;
+      const amendmentPeriod = item.amendment.reportingPeriod;
+      const amendmentDate = item.amendment.proposedDeadline;
+
+      scopeComplete = [period, amendmentPeriod].every(value =>
+        typeof value === 'string' && /^\d{4}-Q[1-4]$/.test(value)
+      );
+      const hasEffectiveDate = Object.hasOwn(item.amendment, 'effectiveDate');
+      const effectiveDate = item.amendment.effectiveDate;
+      if (hasEffectiveDate) {
+        scopeComplete = scopeComplete && validDate(effectiveDate) && validDate(reviewAsOf);
+      }
+
+      if (scopeComplete) {
+        const amendmentApplies = period === amendmentPeriod &&
+          (!hasEffectiveDate || reviewAsOf >= effectiveDate);
+        if (amendmentApplies) {
+          date = amendmentDate;
+        } else {
+          applicable = base;
+        }
+      }
+
+      amendmentScope = [period, amendmentPeriod, amendmentDate];
+      if (hasEffectiveDate) amendmentScope.push(effectiveDate);
+    }
+
+    const ready = scopeComplete && base.status === 'VERIFIED' &&
+      applicable.status === 'VERIFIED' && validDate(date) &&
+      applicable.quote.includes(date);
+    const evidence = [id, title, base, amendment, date];
+    if (amendmentScope) evidence.push(amendmentScope);
 
     return {
       id, title, base, amendment,
       deadline: ready ? date : null,
-      evidenceKey: hash(JSON.stringify([id, title, base, amendment, date]))
+      evidenceKey: hash(JSON.stringify(evidence))
     };
   });
 }

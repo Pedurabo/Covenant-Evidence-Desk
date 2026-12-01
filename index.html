@@ -664,6 +664,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 const $ = id => document.getElementById(id);
 const storageKey = 'covenant-evidence-desk-v1';
 let documents = [];
+let textEvidenceRevision = 0;
 const selectedPdfDocuments = new Map();
 
 function reviewDocuments() {
@@ -1012,10 +1013,14 @@ function removeObligation(id) {
 }
 
 const editorDraftEvidence = new Map();
+const editorDraftEvidenceStale = new Set();
 
 function currentDraftEvidenceIdentity(prefix) {
   const selector = $(`editor-${prefix}-file`);
-  const name = selector.value;
+  return draftEvidenceIdentityByName(selector.value);
+}
+
+function draftEvidenceIdentityByName(name) {
 
   if (!name) {
     return null;
@@ -1042,11 +1047,43 @@ function currentDraftEvidenceIdentity(prefix) {
   return {
     name,
     type: record.documentId ? 'PDF' : 'TEXT',
-    documentId: record.documentId || null
+    documentId: record.documentId || null,
+    textRevision: record.documentId ? null : textEvidenceRevision
   };
 }
 
+function sameDraftEvidenceIdentity(left, right) {
+  return Boolean(
+    left &&
+    right &&
+    left.name === right.name &&
+    left.type === right.type &&
+    left.documentId === right.documentId &&
+    left.textRevision === right.textRevision
+  );
+}
+
+function synchronizeDraftEvidenceStaleness() {
+  for (const [prefix, captured] of editorDraftEvidence) {
+    const current = draftEvidenceIdentityByName(captured.name);
+
+    if (!sameDraftEvidenceIdentity(captured, current)) {
+      editorDraftEvidenceStale.add(prefix);
+    }
+  }
+}
+
 function captureDraftEvidenceIdentity(prefix) {
+  synchronizeDraftEvidenceStaleness();
+
+  if (editorDraftEvidenceStale.size) {
+    $('editor-feedback').textContent =
+      'Evidence changed during draft preparation. ' +
+      'Cancel the draft and select the evidence again.';
+
+    return;
+  }
+
   const identity = currentDraftEvidenceIdentity(prefix);
 
   if (identity) {
@@ -1057,6 +1094,15 @@ function captureDraftEvidenceIdentity(prefix) {
 }
 
 function validateDraftEvidenceIdentities() {
+  synchronizeDraftEvidenceStaleness();
+
+  if (editorDraftEvidenceStale.size) {
+    throw Error(
+      'Evidence changed during draft preparation. ' +
+      'Cancel the draft and select the evidence again.'
+    );
+  }
+
   for (const prefix of ['base', 'amendment']) {
     if (
       prefix === 'amendment' &&
@@ -1086,11 +1132,7 @@ function validateDraftEvidenceIdentities() {
       );
     }
 
-    if (
-      captured.name !== current.name ||
-      captured.type !== current.type ||
-      captured.documentId !== current.documentId
-    ) {
+    if (!sameDraftEvidenceIdentity(captured, current)) {
       throw Error(
         `The ${prefix === 'base' ? 'agreement' : 'amendment'} ` +
         'evidence identity changed during draft preparation. ' +
@@ -1336,6 +1378,7 @@ function confirmObligationDraftDiscard() {
 
 function resetObligationDraft() {
   editorDraftEvidence.clear();
+  editorDraftEvidenceStale.clear();
   editorEditingId = null;
   editorEditingSnapshot = null;
   $('editor-id').readOnly = false;
@@ -1618,6 +1661,8 @@ function synchronizeEditorPageConstraints() {
 }
 
 function synchronizeEditorDocumentSelectors() {
+  synchronizeDraftEvidenceStaleness();
+
   populateEditorDocumentSelector(
     'editor-base-file',
     editorObligations.map(item => item.base.file)
@@ -1634,6 +1679,7 @@ function synchronizeEditorDocumentSelectors() {
 }
 
 let editorObligations = [];
+let obligationRevision = 0;
 let editorStateValid = true;
 
 function renderObligationRegister() {
@@ -1740,6 +1786,23 @@ function renderObligationRegister() {
   }
 }
 
+function validateObligationCitationPage(candidate, label) {
+  if (candidate == null || typeof candidate !== 'object') {
+    return;
+  }
+
+  const page = candidate.page;
+
+  if (
+    page != null &&
+    (!Number.isSafeInteger(page) || page < 1)
+  ) {
+    throw Error(
+      `${label} page must be a positive safe integer or be left unspecified.`
+    );
+  }
+}
+
 function validateObligationCandidates(parsed) {
   if (!Array.isArray(parsed)) {
     throw Error('Obligation candidates must be an array.');
@@ -1777,6 +1840,25 @@ function validateObligationCandidates(parsed) {
       throw Error('Invalid amendment evidence structure.');
     }
 
+    validateObligationCitationPage(
+      item.base,
+      'Base citation'
+    );
+
+    validateObligationCitationPage(
+      item.amendment,
+      'Legacy amendment citation'
+    );
+
+    if (Array.isArray(item.amendments)) {
+      item.amendments.forEach((candidate, index) => {
+        validateObligationCitationPage(
+          candidate,
+          `Amendment citation ${index + 1}`
+        );
+      });
+    }
+
     if (
       item.proposedDeadline != null &&
       typeof item.proposedDeadline !== 'string'
@@ -1789,6 +1871,7 @@ function validateObligationCandidates(parsed) {
 }
 
 function invalidateObligationReview() {
+  publishedReviewSnapshot = null;
   results = [];
   $('results').replaceChildren();
   $('feedback').textContent = '';
@@ -1798,6 +1881,7 @@ function commitObligationState(items) {
   const validated = validateObligationCandidates(items);
 
   editorObligations = validated;
+  obligationRevision += 1;
   editorStateValid = true;
 
   $('obligations').value =
@@ -1811,6 +1895,9 @@ function commitObligationState(items) {
 }
 
 function synchronizeObligationState() {
+  obligationRevision += 1;
+  invalidateObligationReview();
+
   try {
     const raw = $('obligations').value.trim();
     const parsed = raw ? JSON.parse(raw) : [];
@@ -1860,6 +1947,7 @@ function getReviewObligationSnapshot() {
 }
 
 let results = [];
+let publishedReviewSnapshot = null;
 let busy = false;
 
 function add(tag, text, parent) {
@@ -1959,6 +2047,8 @@ function render() {
   const panel = $('results');
   panel.replaceChildren();
   const saved = confirmations();
+  const reviewSnapshot = publishedReviewSnapshot;
+
   for (const result of results) {
     const card = add('article', '', panel);
     add('h2', result.title, card);
@@ -1975,17 +2065,82 @@ function render() {
 
     add('p', `Candidate deadline · ${result.deadline}`, card);
     if (Object.hasOwn(saved, result.evidenceKey)) {
-      add('p', `Confirmed · ${saved[result.evidenceKey].deadline}`, card);
+      if (saved[result.evidenceKey]?.deadline === result.deadline) {
+        add('p', `Confirmed · ${result.deadline}`, card);
+      } else {
+        add(
+          'p',
+          'Stored confirmation conflicts with verified evidence. Review required.',
+          card
+        ).className = 'blocked';
+      }
+
       continue;
     }
 
     const confirm = add('button', 'Confirm applicable deadline', card);
+
+    confirm.type = 'button';
+    confirm.className = 'deadline-confirmation';
+    confirm.disabled = busy || pdfBusy;
+
     confirm.onclick = () => {
       try {
+        if (busy || pdfBusy) {
+          throw Error(
+            'An operation is in progress. Wait before confirming a deadline.'
+          );
+        }
+
+        if (
+          !confirm.isConnected ||
+          !$('results').contains(confirm) ||
+          !reviewSnapshot ||
+          publishedReviewSnapshot !== reviewSnapshot ||
+          !results.includes(result) ||
+          !isReviewSnapshotCurrent(reviewSnapshot)
+        ) {
+          throw Error(
+            'Review evidence is no longer current. Verify citations again.'
+          );
+        }
+
+        if (
+          typeof result.deadline !== 'string' ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(result.deadline) ||
+          typeof result.evidenceKey !== 'string' ||
+          !result.evidenceKey.trim()
+        ) {
+          throw Error('Deadline is not eligible for confirmation.');
+        }
+
         const records = confirmations();
-        records[result.evidenceKey] = { deadline: result.deadline, at: new Date().toISOString() };
-        localStorage.setItem(storageKey, JSON.stringify(records));
+
+        if (Object.hasOwn(records, result.evidenceKey)) {
+          if (
+            records[result.evidenceKey]?.deadline !== result.deadline
+          ) {
+            throw Error(
+              'Stored confirmation conflicts with the verified deadline.'
+            );
+          }
+
+          render();
+          return;
+        }
+
+        records[result.evidenceKey] = {
+          deadline: result.deadline,
+          at: new Date().toISOString()
+        };
+
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify(records)
+        );
+
         render();
+
       } catch (error) {
         $('feedback').textContent = error.message;
       }
@@ -2011,6 +2166,127 @@ function freezeReviewSnapshot(value) {
 
 let pdfSelectionRevision = 0;
 
+function captureReviewPdfMetadata(
+  evidence,
+  selections,
+  register
+) {
+  if (
+    !Array.isArray(evidence) ||
+    !Array.isArray(selections) ||
+    !Array.isArray(register)
+  ) {
+    throw Error('Invalid PDF metadata capture input.');
+  }
+
+  const pdfDocuments = evidence.filter(
+    item => Object.hasOwn(item, 'documentId')
+  );
+
+  if (pdfDocuments.length !== selections.length) {
+    throw Error('PDF selection and evidence mismatch.');
+  }
+
+  const selected = new Map();
+
+  for (const entry of selections) {
+    if (
+      !Array.isArray(entry) ||
+      entry.length !== 2 ||
+      !isReviewText(entry[0]) ||
+      !isReviewRecord(entry[1]) ||
+      entry[1].name !== entry[0] ||
+      !isReviewSha256(entry[1].documentId) ||
+      selected.has(entry[0])
+    ) {
+      throw Error('Invalid captured PDF selection.');
+    }
+
+    selected.set(entry[0], entry[1].documentId);
+  }
+
+  const captured = [];
+  const names = new Set();
+
+  for (const document of pdfDocuments) {
+    if (
+      !isReviewText(document.name) ||
+      !isReviewSha256(document.documentId) ||
+      selected.get(document.name) !== document.documentId ||
+      names.has(document.name)
+    ) {
+      throw Error('Captured PDF evidence identity mismatch.');
+    }
+
+    names.add(document.name);
+
+    const matches = register.filter(
+      record =>
+        isReviewRecord(record) &&
+        record.documentId === document.documentId
+    );
+
+    if (matches.length !== 1) {
+      throw Error('Selected PDF metadata unavailable or ambiguous.');
+    }
+
+    const record = matches[0];
+
+    if (
+      record.format !== 'PDF' ||
+      record.fingerprint !== document.documentId ||
+      !Array.isArray(record.filenames) ||
+      !record.filenames.includes(document.name) ||
+      !Number.isSafeInteger(record.pageCount) ||
+      record.pageCount < 1 ||
+      !Array.isArray(record.pages) ||
+      record.pages.length !== record.pageCount
+    ) {
+      throw Error('Invalid selected PDF metadata.');
+    }
+
+    const pages = [];
+    const pageNumbers = new Set();
+
+    for (const item of record.pages) {
+      if (
+        !isReviewRecord(item) ||
+        !Number.isSafeInteger(item.page) ||
+        item.page < 1 ||
+        item.page > record.pageCount ||
+        pageNumbers.has(item.page) ||
+        ![
+          'EXTRACTED',
+          'NO_EXTRACTABLE_TEXT',
+          'EXTRACTION_FAILED'
+        ].includes(item.status)
+      ) {
+        throw Error('Invalid selected PDF page metadata.');
+      }
+
+      pageNumbers.add(item.page);
+
+      pages.push({
+        page: item.page,
+        status: item.status
+      });
+    }
+
+    pages.sort((a, b) => a.page - b.page);
+
+    captured.push({
+      name: document.name,
+      documentId: document.documentId,
+      fingerprint: record.fingerprint,
+      format: record.format,
+      pageCount: record.pageCount,
+      pages
+    });
+  }
+
+  return captured;
+}
+
 function createReviewRequestSnapshot() {
   const obligations = getReviewObligationSnapshot();
 
@@ -2020,6 +2296,12 @@ function createReviewRequestSnapshot() {
 
   const pdfSelections = structuredClone(
     Array.from(selectedPdfDocuments.entries())
+  );
+
+  const pdfMetadata = captureReviewPdfMetadata(
+    evidence,
+    pdfSelections,
+    editorPdfRecords
   );
 
   const payload = {
@@ -2032,7 +2314,10 @@ function createReviewRequestSnapshot() {
   return freezeReviewSnapshot({
     payload,
     pdfSelections,
+    pdfMetadata,
     pdfSelectionRevision,
+    obligationRevision,
+    textEvidenceRevision,
     requestBody
   });
 }
@@ -2043,9 +2328,13 @@ function isReviewSnapshotCurrent(snapshot) {
 
     return (
       snapshot.pdfSelectionRevision === current.pdfSelectionRevision &&
+      snapshot.obligationRevision === current.obligationRevision &&
+      snapshot.textEvidenceRevision === current.textEvidenceRevision &&
       snapshot.requestBody === current.requestBody &&
       JSON.stringify(snapshot.pdfSelections) ===
-        JSON.stringify(current.pdfSelections)
+        JSON.stringify(current.pdfSelections) &&
+      JSON.stringify(snapshot.pdfMetadata) ===
+        JSON.stringify(current.pdfMetadata)
     );
 
   } catch {
@@ -2080,7 +2369,8 @@ function synchronizeExecutionControls() {
 
   for (const control of document.querySelectorAll(
     '#pdf-register-body input[type="checkbox"], ' +
-    '#editor-register-body button'
+    '#editor-register-body button, ' +
+    '#results button.deadline-confirmation'
   )) {
     control.disabled = locked;
   }
@@ -2123,9 +2413,14 @@ $('sample').onclick = () => {
   return run(async () => {
   const response = await fetch('/sample');
   if (!response.ok) throw Error('Could not load the fictional credit file.');
-  const sample = await response.json();
+  const sample = prepareIncomingSample(
+    await response.json()
+  );
+
   const pdfRegister = await fetchPdfRegister();
-  const sampleObligations = JSON.stringify(sample.obligations, null, 2);
+
+  const sampleObligations =
+    JSON.stringify(sample.obligations, null, 2);
 
   invalidateObligationReview();
   if (selectedPdfDocuments.size > 0) {
@@ -2133,6 +2428,7 @@ $('sample').onclick = () => {
     pdfSelectionRevision += 1;
   }
   documents = sample.documents;
+  textEvidenceRevision += 1;
   renderPdfRegister(pdfRegister);
   $('documents').value = '';
   $('obligations').value = sampleObligations;
@@ -2148,15 +2444,67 @@ $('sample').onclick = () => {
 };
 
 $('documents').onchange = () => run(async () => {
-  documents = [];
-  showDocuments();
-  const files = Array.from($('documents').files);
-  if (files.reduce((total, file) => total + file.size, 0) > 3 * 1024 * 1024) {
-    throw Error('Choose text exports totaling no more than 3 MiB.');
+  const input = $('documents');
+  const files = Array.from(input.files);
+
+  try {
+    if (!files.length) {
+      return;
+    }
+
+    const totalBytes = files.reduce(
+      (total, file) => total + file.size,
+      0
+    );
+
+    if (totalBytes > 3 * 1024 * 1024) {
+      throw Error(
+        'Choose text exports totaling no more than 3 MiB.'
+      );
+    }
+
+    const names = new Set();
+
+    for (const file of files) {
+      if (
+        typeof file.name !== 'string' ||
+        !file.name.trim()
+      ) {
+        throw Error('Invalid text document filename.');
+      }
+
+      if (names.has(file.name)) {
+        throw Error(
+          `Duplicate text document: ${file.name}`
+        );
+      }
+
+      names.add(file.name);
+    }
+
+    const incoming = await Promise.all(
+      files.map(async file => ({
+        name: file.name,
+        text: await file.text()
+      }))
+    );
+
+    const nextDocuments =
+      validateIncomingTextDocuments(incoming);
+
+    documents = nextDocuments;
+    textEvidenceRevision += 1;
+
+    invalidateObligationReview();
+    showDocuments();
+
+    $('feedback').textContent =
+      `${documents.length} text documents loaded. Verify citations again.`;
+
+  } finally {
+    input.value = '';
   }
-  documents = await Promise.all(files.map(async file => ({ name: file.name, text: await file.text() })));
-  showDocuments();
-});
+}, { invalidateReview: false });
 
 $('obligations').oninput = () => {
   $('obligations').value =
@@ -2167,47 +2515,1479 @@ $('obligations').oninput = () => {
     'Use the interactive obligation editor.';
 };
 
-function isValidReviewResponse(data, obligations) {
-  const isObject = value =>
-    value !== null && typeof value === 'object' && !Array.isArray(value);
-  const hasText = value =>
-    typeof value === 'string' && value.trim().length > 0;
-  const isCitation = value =>
-    isObject(value) && hasText(value.status) &&
-    (value.status !== 'VERIFIED' || hasText(value.quote));
+async function hashReviewText(text) {
+  if (typeof text !== 'string') {
+    throw new TypeError('Review hash input must be a string.');
+  }
 
-  if (!Array.isArray(data) || data.length !== obligations.length) {
+  if (
+    typeof globalThis.crypto?.subtle?.digest !== 'function' ||
+    typeof TextEncoder !== 'function'
+  ) {
+    throw Error('SHA-256 verification is unavailable.');
+  }
+
+  const bytes = new TextEncoder().encode(text);
+
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    bytes
+  );
+
+  return Array.from(new Uint8Array(digest))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function isReviewRecord(value) {
+  return value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value);
+}
+
+function isReviewText(value) {
+  return typeof value === 'string' &&
+    value.trim().length > 0;
+}
+
+function isReviewSha256(value) {
+  return typeof value === 'string' &&
+    /^[a-f0-9]{64}$/.test(value);
+}
+
+function isReviewCalendarDate(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  ) {
+    return false;
+  }
+
+  const date = new Date(`${value}T00:00:00Z`);
+
+  return Number.isFinite(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value;
+}
+
+function isReviewCitationStructure(citation) {
+  if (!isReviewRecord(citation)) {
+    return false;
+  }
+
+  const required = [
+    'file',
+    'page',
+    'quote',
+    'status'
+  ];
+
+  if (
+    !required.every(
+      key => Object.hasOwn(citation, key)
+    )
+  ) {
+    return false;
+  }
+
+  const allowed = new Set([
+    ...required,
+    'fingerprint',
+    'documentId'
+  ]);
+
+  if (
+    Object.keys(citation).some(
+      key => !allowed.has(key)
+    )
+  ) {
+    return false;
+  }
+
+  if (
+    !isReviewText(citation.file)  ||
+    typeof citation.quote !== 'string'
+  ) {
+    return false;
+  }
+
+  const validPage =
+    Number.isSafeInteger(citation.page) &&
+    citation.page > 0;
+
+  if (citation.page !== null && !validPage) {
+    return false;
+  }
+
+  const hasFingerprint =
+    Object.hasOwn(citation, 'fingerprint');
+
+  const hasDocumentId =
+    Object.hasOwn(citation, 'documentId');
+
+  switch (citation.status) {
+    case 'VERIFIED':
+      return validPage &&
+        isReviewText(citation.quote) &&
+        citation.quote === citation.quote.trim() &&
+        hasFingerprint &&
+        isReviewSha256(citation.fingerprint) &&
+        (
+          !hasDocumentId ||
+          (
+            isReviewSha256(citation.documentId) &&
+            citation.documentId === citation.fingerprint
+          )
+        );
+
+    case 'PAGE_EVIDENCE_UNAVAILABLE':
+      return validPage &&
+        hasFingerprint &&
+        hasDocumentId &&
+        isReviewSha256(citation.fingerprint) &&
+        isReviewSha256(citation.documentId) &&
+        citation.documentId === citation.fingerprint;
+
+    case 'EXCERPT_UNVERIFIED':
+    case 'PAGE_MISSING':
+      return (
+          citation.status === 'PAGE_MISSING' ||
+          validPage
+        ) &&
+        hasFingerprint &&
+        isReviewSha256(citation.fingerprint) &&
+        (
+          !hasDocumentId ||
+          (
+            isReviewSha256(citation.documentId) &&
+            citation.documentId === citation.fingerprint
+          )
+        );
+
+    case 'DOCUMENT_MISSING':
+      return !hasFingerprint &&
+        !hasDocumentId;
+
+    default:
+      return false;
+  }
+}
+
+function isReviewReportingPeriod(value) {
+  return typeof value === 'string' &&
+    /^\d{4}-Q[1-4]$/.test(value);
+}
+
+function collectApplicableReviewAmendments(
+  obligation,
+  reviewAsOf
+) {
+  if (!Array.isArray(obligation.amendments)) {
+    throw Error('Invalid amendment candidate collection.');
+  }
+
+  const candidates = [...obligation.amendments];
+
+  if (obligation.amendment != null) {
+    candidates.push(obligation.amendment);
+  }
+
+  const applicable = [];
+  let invalidScope = false;
+
+  for (const candidate of candidates) {
+    if (
+      !isReviewRecord(candidate) ||
+      !isReviewReportingPeriod(obligation.reportingPeriod) ||
+      !isReviewReportingPeriod(candidate.reportingPeriod)
+    ) {
+      invalidScope = true;
+      continue;
+    }
+
+    if (
+      candidate.reportingPeriod !==
+      obligation.reportingPeriod
+    ) {
+      continue;
+    }
+
+    if (Object.hasOwn(candidate, 'facilityId')) {
+      if (
+        !isReviewText(obligation.facilityId) ||
+        !isReviewText(candidate.facilityId)
+      ) {
+        invalidScope = true;
+        continue;
+      }
+
+      if (
+        candidate.facilityId !== obligation.facilityId
+      ) {
+        continue;
+      }
+    }
+
+    if (Object.hasOwn(candidate, 'effectiveDate')) {
+      if (
+        !isReviewCalendarDate(candidate.effectiveDate) ||
+        !isReviewCalendarDate(reviewAsOf)
+      ) {
+        invalidScope = true;
+        continue;
+      }
+
+      if (reviewAsOf < candidate.effectiveDate) {
+        continue;
+      }
+    }
+
+    applicable.push(candidate);
+  }
+
+  return {
+    candidates,
+    applicable,
+    invalidScope
+  };
+}
+
+function indexReviewTextEvidence(documents) {
+  if (!Array.isArray(documents)) {
+    throw Error('Invalid review document collection.');
+  }
+
+  const index = new Map();
+
+  for (const document of documents) {
+    if (
+      !isReviewRecord(document) ||
+      !isReviewText(document.name) ||
+      index.has(document.name)
+    ) {
+      throw Error('Invalid review document identity.');
+    }
+
+    if (Object.hasOwn(document, 'documentId')) {
+      if (!isReviewSha256(document.documentId)) {
+        throw Error('Invalid review PDF identity.');
+      }
+
+      index.set(document.name, {
+        format: 'PDF',
+        documentId: document.documentId
+      });
+
+      continue;
+    }
+
+    if (!isReviewText(document.text)) {
+      throw Error('Invalid review text evidence.');
+    }
+
+    const pages = new Map();
+    let page;
+
+    const text = document.text;
+
+    for (const line of text
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)) {
+
+      const marker =
+        /^=== Page ([1-9]\d*) ===$/.exec(line);
+
+      if (marker) {
+        page = Number(marker[1]);
+
+        if (
+          !Number.isSafeInteger(page) ||
+          pages.has(page)
+        ) {
+          throw Error('Invalid review page marker.');
+        }
+
+        pages.set(page, []);
+      } else if (page !== undefined) {
+        pages.get(page).push(line);
+      } else if (line.trim()) {
+        throw Error('Invalid review page structure.');
+      }
+    }
+
+    if (!pages.size) {
+      throw Error('Review document has no pages.');
+    }
+
+    index.set(document.name, {
+      format: 'TEXT',
+      pages
+    });
+  }
+
+  return index;
+}
+
+async function buildReviewEvidenceIndex(documents) {
+  const captured = structuredClone(documents);
+  const index = indexReviewTextEvidence(captured);
+
+  for (const document of captured) {
+    const record = index.get(document.name);
+
+    if (record.format === 'TEXT') {
+      record.fingerprint = await hashReviewText(document.text);
+    }
+  }
+
+  return index;
+}
+
+function reconstructReviewCitation(candidate, index) {
+  if (
+    !isReviewRecord(candidate) ||
+    !isReviewText(candidate.file) ||
+    !(index instanceof Map)
+  ) {
+    throw Error('Invalid review citation reconstruction input.');
+  }
+
+  const file = candidate.file;
+  const record = {
+    file,
+    page: candidate.page ?? null,
+    quote: candidate.quote ?? ''
+  };
+
+  const document = index.get(file);
+
+  if (!document) {
+    return { ...record, status: 'DOCUMENT_MISSING' };
+  }
+
+  if (document.format === 'PDF') {
+    return null;
+  }
+
+  if (
+    document.format !== 'TEXT' ||
+    !isReviewSha256(document.fingerprint)
+  ) {
+    throw Error('Review evidence fingerprint unavailable.');
+  }
+
+  const lines = document.pages.get(candidate.page);
+
+  if (!lines) {
+    return {
+      ...record,
+      status: 'PAGE_MISSING',
+      fingerprint: document.fingerprint
+    };
+  }
+
+  const quote = typeof candidate.quote === 'string'
+    ? candidate.quote.trim()
+    : '';
+
+  if (!quote || !lines.join('\n').includes(quote)) {
+    return {
+      ...record,
+      status: 'EXCERPT_UNVERIFIED',
+      fingerprint: document.fingerprint
+    };
+  }
+
+  return {
+    ...record,
+    quote,
+    status: 'VERIFIED',
+    fingerprint: document.fingerprint
+  };
+}
+
+function matchesReconstructedReviewCitation(actual, expected) {
+  if (
+    !isReviewRecord(actual) ||
+    !isReviewRecord(expected)
+  ) {
+    return false;
+  }
+
+  const required = ['file', 'page', 'quote', 'status'];
+
+  const statuses = new Set([
+    'VERIFIED',
+    'DOCUMENT_MISSING',
+    'PAGE_MISSING',
+    'EXCERPT_UNVERIFIED'
+  ]);
+
+  if (!statuses.has(expected.status)) {
+    return false;
+  }
+
+  if (
+    !isReviewText(expected.file) ||
+    typeof expected.quote !== 'string'
+  ) {
+    return false;
+  }
+
+  const validPage =
+    Number.isSafeInteger(expected.page) &&
+    expected.page > 0;
+
+  if (expected.page !== null && !validPage) {
+    return false;
+  }
+
+  const verified = expected.status === 'VERIFIED';
+
+  if (
+    (verified || expected.status === 'EXCERPT_UNVERIFIED') &&
+    !validPage
+  ) {
+    return false;
+  }
+
+  if (
+    verified &&
+    (
+      !isReviewText(expected.quote) ||
+      expected.quote !== expected.quote.trim() ||
+      !isReviewSha256(expected.fingerprint)
+    )
+  ) {
+    return false;
+  }
+
+  const requiresFingerprint =
+    expected.status !== 'DOCUMENT_MISSING';
+
+  if (
+    requiresFingerprint &&
+    !isReviewSha256(expected.fingerprint)
+  ) {
+    return false;
+  }
+
+  const keys = requiresFingerprint
+    ? [...required, 'fingerprint']
+    : required;
+
+  for (const record of [actual, expected]) {
+    if (
+      Object.keys(record).length !== keys.length ||
+      !keys.every(key => Object.hasOwn(record, key))
+    ) {
+      return false;
+    }
+  }
+
+  return keys.every(key => actual[key] === expected[key]);
+}
+
+function reconstructLegacyReviewEvidenceMaterial(
+  obligation,
+  index,
+  reviewAsOf,
+  context = null
+) {
+  if (
+    !isReviewRecord(obligation) ||
+    !isReviewText(obligation.id) ||
+    !isReviewText(obligation.title) ||
+    Object.hasOwn(obligation, 'amendments') ||
+    !isReviewRecord(obligation.base) ||
+    !(index instanceof Map)
+  ) {
+    return null;
+  }
+
+  const candidate = obligation.amendment ?? null;
+
+  if (
+    candidate !== null &&
+    !isReviewRecord(candidate)
+  ) {
+    return null;
+  }
+
+  function reconstruct(candidate, role) {
+    const text = reconstructReviewCitation(
+      candidate,
+      index
+    );
+
+    if (text !== null) {
+      return text;
+    }
+
+    const document = index.get(candidate.file);
+
+    if (
+      document?.format !== 'PDF' ||
+      !isReviewRecord(context) ||
+      !isReviewRecord(context.finding) ||
+      context.finding.id !== obligation.id ||
+      context.finding.title !== obligation.title ||
+      !Array.isArray(context.pdfMetadata)
+    ) {
+      return null;
+    }
+
+    const records = context.pdfMetadata.filter(
+      record =>
+        isReviewRecord(record) &&
+        record.name === candidate.file
+    );
+
+    if (records.length !== 1) {
+      return null;
+    }
+
+    return reconstructValidatedReviewPdfCitation(
+      context.finding[role],
+      candidate,
+      document,
+      records[0]
+    );
+  }
+
+  const base = reconstruct(
+    obligation.base,
+    'base'
+  );
+
+  if (base === null) {
+    return null;
+  }
+
+  const amendment = candidate === null
+    ? null
+    : reconstruct(candidate, 'amendment');
+
+  if (
+    candidate !== null &&
+    amendment === null
+  ) {
+    return null;
+  }
+
+  let date = obligation.proposedDeadline;
+  let amendmentScope = null;
+
+  if (
+    amendment &&
+    (
+      Object.hasOwn(obligation, 'reportingPeriod') ||
+      Object.hasOwn(candidate, 'reportingPeriod') ||
+      Object.hasOwn(candidate, 'proposedDeadline') ||
+      Object.hasOwn(candidate, 'effectiveDate')
+    )
+  ) {
+    const period = obligation.reportingPeriod;
+    const amendmentPeriod = candidate.reportingPeriod;
+    const amendmentDate = candidate.proposedDeadline;
+
+    let scopeComplete =
+      isReviewReportingPeriod(period) &&
+      isReviewReportingPeriod(amendmentPeriod);
+
+    const hasEffectiveDate =
+      Object.hasOwn(candidate, 'effectiveDate');
+
+    const effectiveDate = candidate.effectiveDate;
+
+    if (hasEffectiveDate) {
+      scopeComplete =
+        scopeComplete &&
+        isReviewCalendarDate(effectiveDate) &&
+        isReviewCalendarDate(reviewAsOf);
+    }
+
+    if (
+      scopeComplete &&
+      period === amendmentPeriod &&
+      (
+        !hasEffectiveDate ||
+        reviewAsOf >= effectiveDate
+      )
+    ) {
+      date = amendmentDate;
+    }
+
+    amendmentScope = [
+      period,
+      amendmentPeriod,
+      amendmentDate
+    ];
+
+    if (hasEffectiveDate) {
+      amendmentScope.push(effectiveDate);
+    }
+  }
+
+  const material = [
+    obligation.id,
+    obligation.title,
+    base,
+    amendment,
+    date
+  ];
+
+  if (amendmentScope !== null) {
+    material.push(amendmentScope);
+  }
+
+  return material;
+}
+
+async function reconstructLegacyReviewEvidenceKey(
+  obligation,
+  index,
+  reviewAsOf,
+  context = null
+) {
+  try {
+    const material =
+      reconstructLegacyReviewEvidenceMaterial(
+        obligation,
+        index,
+        reviewAsOf,
+        context
+      );
+
+    if (material === null) {
+      return null;
+    }
+
+    const serialized = JSON.stringify(material);
+    const key = await hashReviewText(serialized);
+
+    return isReviewSha256(key) ? key : null;
+  } catch {
+    return null;
+  }
+}
+async function reconstructMultipleReviewEvidenceKey(
+  obligation,
+  payload,
+  index
+) {
+  const scope = collectApplicableReviewAmendments(
+    obligation,
+    payload.reviewAsOf
+  );
+
+  const resolution = expectedMultipleAmendmentResolution(
+    obligation,
+    payload.documents,
+    payload.reviewAsOf
+  );
+
+  if (!resolution.verifiable) {
+    return null;
+  }
+
+  const base = reconstructReviewCitation(
+    obligation.base,
+    index
+  );
+
+  const applicable = scope.applicable.map(candidate => ({
+    citation: reconstructReviewCitation(
+      candidate,
+      index
+    ),
+    proposedDeadline: candidate.proposedDeadline
+  }));
+
+  if (
+    base === null ||
+    applicable.some(item => item.citation === null)
+  ) {
+    return null;
+  }
+
+  const material = [
+    obligation.id,
+    obligation.title,
+    base,
+    obligation.facilityId,
+    obligation.reportingPeriod,
+    payload.reviewAsOf,
+    scope.candidates,
+    applicable,
+    resolution.amendmentResolution,
+    resolution.deadline
+  ];
+
+  return await hashReviewText(
+    JSON.stringify(material)
+  );
+}
+
+
+function validateReviewPdfCitation(
+  actual,
+  candidate,
+  document,
+  metadata
+) {
+  const reject = reason => ({
+    valid: false,
+    reason,
+    excerptVerified: false
+  });
+
+  const accept = reason => ({
+    valid: true,
+    reason,
+    excerptVerified: false
+  });
+
+  if (
+    !isReviewRecord(candidate) ||
+    !isReviewText(candidate.file) ||
+    !isReviewRecord(document) ||
+    document.format !== 'PDF' ||
+    !isReviewSha256(document.documentId)
+  ) {
+    return reject('INVALID_PDF_REQUEST_IDENTITY');
+  }
+
+  if (
+    !isReviewRecord(metadata) ||
+    metadata.format !== 'PDF' ||
+    metadata.documentId !== document.documentId ||
+    metadata.fingerprint !== document.documentId ||
+    !Number.isSafeInteger(metadata.pageCount) ||
+    metadata.pageCount < 1 ||
+    !Array.isArray(metadata.pages) ||
+    metadata.pages.length !== metadata.pageCount
+  ) {
+    return reject('INVALID_PDF_METADATA');
+  }
+
+  const pages = new Map();
+
+  for (const item of metadata.pages) {
+    if (
+      !isReviewRecord(item) ||
+      !Number.isSafeInteger(item.page) ||
+      item.page < 1 ||
+      item.page > metadata.pageCount ||
+      pages.has(item.page) ||
+      ![
+        'EXTRACTED',
+        'NO_EXTRACTABLE_TEXT',
+        'EXTRACTION_FAILED'
+      ].includes(item.status)
+    ) {
+      return reject('INVALID_PDF_PAGE_METADATA');
+    }
+
+    pages.set(item.page, item.status);
+  }
+
+  if (!isReviewCitationStructure(actual)) {
+    return reject('INVALID_PDF_CITATION_STRUCTURE');
+  }
+
+  if (
+    actual.file !== candidate.file ||
+    actual.page !== (candidate.page ?? null)
+  ) {
+    return reject('PDF_CITATION_LOCATION_MISMATCH');
+  }
+
+  const rawQuote = candidate.quote ?? '';
+
+  if (typeof rawQuote !== 'string') {
+    return reject('INVALID_PDF_REQUEST_EXCERPT');
+  }
+
+  const expectedQuote = actual.status === 'VERIFIED'
+    ? rawQuote.trim()
+    : rawQuote;
+
+  if (actual.quote !== expectedQuote) {
+    return reject('PDF_CITATION_EXCERPT_MISMATCH');
+  }
+
+  if (
+    actual.documentId !== document.documentId ||
+    actual.fingerprint !== document.documentId
+  ) {
+    return reject('PDF_DOCUMENT_IDENTITY_MISMATCH');
+  }
+
+  const pageStatus = pages.get(candidate.page);
+
+  if (pageStatus === undefined) {
+    return actual.status === 'PAGE_MISSING'
+      ? accept('PDF_PAGE_ABSENCE_VERIFIED')
+      : reject('PDF_PAGE_STATUS_MISMATCH');
+  }
+
+  if (pageStatus !== 'EXTRACTED') {
+    return actual.status === 'PAGE_EVIDENCE_UNAVAILABLE'
+      ? accept('PDF_UNAVAILABLE_PAGE_IDENTITY_VERIFIED')
+      : reject('PDF_PAGE_STATUS_MISMATCH');
+  }
+
+  if (actual.status === 'VERIFIED') {
+    return accept('PDF_VERSION_VERIFIED_EXCERPT_DEFERRED');
+  }
+
+  if (actual.status === 'EXCERPT_UNVERIFIED') {
+    return accept('PDF_UNVERIFIED_EXCERPT_PRESERVED');
+  }
+
+  return reject('PDF_PAGE_STATUS_MISMATCH');
+}
+
+function reconstructValidatedReviewPdfCitation(
+  actual,
+  candidate,
+  document,
+  metadata
+) {
+  try {
+    if (
+      !isReviewRecord(candidate) ||
+      !isReviewText(candidate.file) ||
+      !isReviewRecord(metadata) ||
+      metadata.name !== candidate.file
+    ) {
+      return null;
+    }
+
+    const verification = validateReviewPdfCitation(
+      actual,
+      candidate,
+      document,
+      metadata
+    );
+
+    if (verification?.valid !== true) {
+      return null;
+    }
+
+    const rawQuote = candidate.quote ?? '';
+
+    if (typeof rawQuote !== 'string') {
+      return null;
+    }
+
+    const status = actual.status;
+
+    if (![
+      'VERIFIED',
+      'PAGE_EVIDENCE_UNAVAILABLE',
+      'PAGE_MISSING',
+      'EXCERPT_UNVERIFIED'
+    ].includes(status)) {
+      return null;
+    }
+
+    const record = {
+      file: candidate.file,
+      page: candidate.page ?? null,
+      quote: status === 'VERIFIED'
+        ? rawQuote.trim()
+        : rawQuote,
+      status
+    };
+
+    if (status === 'VERIFIED' && !record.quote) {
+      return null;
+    }
+
+    record.fingerprint = document.documentId;
+    record.documentId = document.documentId;
+
+    const actualKeys = Object.keys(actual);
+    const expectedKeys = Object.keys(record);
+
+    if (
+      actualKeys.length !== expectedKeys.length ||
+      expectedKeys.some(
+        key =>
+          !Object.hasOwn(actual, key) ||
+          actual[key] !== record[key]
+      )
+    ) {
+      return null;
+    }
+
+    return record;
+  } catch {
+    return null;
+  }
+}
+async function validateCapturedReviewEvidence(data, snapshot) {
+  const rejected = reason => ({
+    valid: false,
+    reason,
+    deferredPdfCitations: 0
+  });
+
+  try {
+    if (
+      !isReviewRecord(snapshot) ||
+      !isReviewRecord(snapshot.payload) ||
+      typeof snapshot.requestBody !== 'string' ||
+      JSON.stringify(snapshot.payload) !== snapshot.requestBody
+    ) {
+      return rejected('INVALID_REQUEST_SNAPSHOT');
+    }
+
+    const payload = JSON.parse(snapshot.requestBody);
+    const findings = structuredClone(data);
+
+    if (
+      !Array.isArray(payload.documents) ||
+      !Array.isArray(payload.obligations) ||
+      !payload.obligations.length ||
+      !Array.isArray(findings) ||
+      findings.length !== payload.obligations.length
+    ) {
+      return rejected('INVALID_REVIEW_COLLECTION');
+    }
+
+    const index = await buildReviewEvidenceIndex(
+      payload.documents
+    );
+
+    let deferredPdfCitations = 0;
+
+    function verifyCitation(actual, candidate) {
+      if (candidate === null) {
+        return actual === null;
+      }
+
+      const expected = reconstructReviewCitation(
+        candidate,
+        index
+      );
+
+      if (expected === null) {
+        const document = index.get(candidate.file);
+
+        if (
+          document?.format !== 'PDF' ||
+          !Array.isArray(snapshot.pdfMetadata)
+        ) {
+          return false;
+        }
+
+        const matches = snapshot.pdfMetadata.filter(
+          record =>
+            isReviewRecord(record) &&
+            record.name === candidate.file
+        );
+
+        if (matches.length !== 1) {
+          return false;
+        }
+
+        const verification = validateReviewPdfCitation(
+          actual,
+          candidate,
+          document,
+          matches[0]
+        );
+
+        if (verification?.valid !== true) {
+          return false;
+        }
+
+        deferredPdfCitations += 1;
+        return true;
+      }
+
+      return matchesReconstructedReviewCitation(
+        actual,
+        expected
+      );
+    }
+
+    for (let i = 0; i < findings.length; i++) {
+      const finding = findings[i];
+      const obligation = payload.obligations[i];
+
+      if (
+        !isReviewRecord(finding) ||
+        !isReviewRecord(obligation) ||
+        !isReviewText(obligation.id) ||
+        !isReviewText(obligation.title) ||
+        finding.id !== obligation.id ||
+        finding.title !== obligation.title ||
+        !Object.hasOwn(finding, 'base') ||
+        !Object.hasOwn(finding, 'amendment')
+      ) {
+        return rejected('OBLIGATION_IDENTITY_MISMATCH');
+      }
+
+      if (!verifyCitation(finding.base, obligation.base)) {
+        return rejected('BASE_CITATION_MISMATCH');
+      }
+
+      let amendment = obligation.amendment ?? null;
+
+      if (Object.hasOwn(obligation, 'amendments')) {
+        const scope = collectApplicableReviewAmendments(
+          obligation,
+          payload.reviewAsOf
+        );
+
+        amendment = scope.applicable[0] ?? null;
+      }
+
+      if (!verifyCitation(finding.amendment, amendment)) {
+        return rejected('AMENDMENT_CITATION_MISMATCH');
+      }
+
+      if (Object.hasOwn(obligation, 'amendments')) {
+        const expectedKey =
+          await reconstructMultipleReviewEvidenceKey(
+            obligation,
+            payload,
+            index
+          );
+
+        if (
+          !isReviewSha256(expectedKey) ||
+          finding.evidenceKey !== expectedKey
+        ) {
+          return rejected(
+            'MULTIPLE_AMENDMENT_EVIDENCE_KEY_MISMATCH'
+          );
+        }
+      } else {
+        const expectedKey =
+          await reconstructLegacyReviewEvidenceKey(
+            obligation,
+            index,
+            payload.reviewAsOf,
+            {
+              finding,
+              pdfMetadata: snapshot.pdfMetadata
+            }
+          );
+
+        if (
+          !isReviewSha256(expectedKey) ||
+          finding.evidenceKey !== expectedKey
+        ) {
+          return rejected(
+            'LEGACY_EVIDENCE_KEY_MISMATCH'
+          );
+        }
+      }
+    }
+
+    return {
+      valid: true,
+      reason: deferredPdfCitations > 0
+        ? 'PDF_VERIFICATION_DEFERRED'
+        : 'TEXT_EVIDENCE_VERIFIED',
+      deferredPdfCitations
+    };
+
+  } catch {
+    return rejected('EVIDENCE_RECONSTRUCTION_FAILED');
+  }
+}
+
+function evaluateReviewTextCitation(candidate, index) {
+  if (
+    !isReviewRecord(candidate) ||
+    !isReviewText(candidate.file)
+  ) {
+    throw Error('Invalid review citation candidate.');
+  }
+
+  const file = candidate.file;
+
+  const record = {
+    file,
+    page: candidate.page ?? null,
+    quote: candidate.quote ?? ''
+  };
+
+  const document = index.get(file);
+
+  if (!document) {
+    return {
+      ...record,
+      status: 'DOCUMENT_MISSING'
+    };
+  }
+
+  if (document.format === 'PDF') {
+    return null;
+  }
+
+  const lines = document.pages.get(candidate.page);
+
+  if (!lines) {
+    return {
+      ...record,
+      status: 'PAGE_MISSING'
+    };
+  }
+
+  const quote =
+    typeof candidate.quote === 'string'
+      ? candidate.quote.trim()
+      : '';
+
+  if (!quote || !lines.join('\n').includes(quote)) {
+    return {
+      ...record,
+      status: 'EXCERPT_UNVERIFIED'
+    };
+  }
+
+  return {
+    ...record,
+    quote,
+    status: 'VERIFIED'
+  };
+}
+
+function expectedMultipleAmendmentResolution(
+  obligation,
+  documents,
+  reviewAsOf
+) {
+  const scope = collectApplicableReviewAmendments(
+    obligation,
+    reviewAsOf
+  );
+
+  const index = indexReviewTextEvidence(documents);
+
+  const base = evaluateReviewTextCitation(
+    obligation.base,
+    index
+  );
+
+  const applicable = scope.applicable.map(candidate => ({
+    citation: evaluateReviewTextCitation(
+      candidate,
+      index
+    ),
+    proposedDeadline: candidate.proposedDeadline
+  }));
+
+  if (
+    base === null ||
+    applicable.some(item => item.citation === null)
+  ) {
+    return {
+      verifiable: false,
+      reason: 'PDF_EVIDENCE_REQUIRES_ADDITIONAL_VALIDATION'
+    };
+  }
+
+  const supportedDates = new Set();
+  let unsupportedEvidence = false;
+
+  for (const item of applicable) {
+    if (
+      item.citation.status === 'VERIFIED' &&
+      isReviewCalendarDate(item.proposedDeadline) &&
+      item.citation.quote.includes(item.proposedDeadline)
+    ) {
+      supportedDates.add(item.proposedDeadline);
+    } else {
+      unsupportedEvidence = true;
+    }
+  }
+
+  let deadline = null;
+  let amendmentResolution;
+
+  if (supportedDates.size > 1) {
+    amendmentResolution = 'CONFLICTING_AMENDMENTS';
+  } else if (scope.invalidScope) {
+    amendmentResolution = 'INVALID_AMENDMENT_SCOPE';
+  } else if (
+    base.status !== 'VERIFIED' ||
+    unsupportedEvidence
+  ) {
+    amendmentResolution = 'UNVERIFIED_EVIDENCE';
+  } else if (applicable.length > 0) {
+    [deadline] = supportedDates;
+    amendmentResolution = 'AMENDMENT_APPLIES';
+  } else {
+    amendmentResolution = 'BASE_APPLIES';
+
+    if (
+      isReviewCalendarDate(obligation.proposedDeadline) &&
+      base.quote.includes(obligation.proposedDeadline)
+    ) {
+      deadline = obligation.proposedDeadline;
+    }
+  }
+
+  return {
+    verifiable: true,
+    base,
+    amendment: applicable[0]?.citation ?? null,
+    amendmentResolution,
+    deadline
+  };
+}
+
+function expectedSingleAmendmentDeadline(
+  finding,
+  obligation,
+  reviewAsOf
+) {
+  let applicable = finding.amendment ?? finding.base;
+  let date = obligation.proposedDeadline;
+  let scopeComplete = true;
+
+  const amendment = obligation.amendment;
+
+  if (
+    finding.amendment &&
+    amendment &&
+    (
+      Object.hasOwn(obligation, 'reportingPeriod') ||
+      Object.hasOwn(amendment, 'reportingPeriod') ||
+      Object.hasOwn(amendment, 'proposedDeadline') ||
+      Object.hasOwn(amendment, 'effectiveDate')
+    )
+  ) {
+    const period = obligation.reportingPeriod;
+    const amendmentPeriod = amendment.reportingPeriod;
+
+    scopeComplete =
+      isReviewReportingPeriod(period) &&
+      isReviewReportingPeriod(amendmentPeriod);
+
+    const hasEffectiveDate =
+      Object.hasOwn(amendment, 'effectiveDate');
+
+    if (hasEffectiveDate) {
+      scopeComplete =
+        scopeComplete &&
+        isReviewCalendarDate(amendment.effectiveDate) &&
+        isReviewCalendarDate(reviewAsOf);
+    }
+
+    if (scopeComplete) {
+      const amendmentApplies =
+        period === amendmentPeriod &&
+        (
+          !hasEffectiveDate ||
+          reviewAsOf >= amendment.effectiveDate
+        );
+
+      if (amendmentApplies) {
+        date = amendment.proposedDeadline;
+      } else {
+        applicable = finding.base;
+      }
+    }
+  }
+
+  const ready =
+    scopeComplete &&
+    finding.base.status === 'VERIFIED' &&
+    applicable.status === 'VERIFIED' &&
+    isReviewCalendarDate(date) &&
+    applicable.quote.includes(date);
+
+  return ready ? date : null;
+}
+
+function matchesReviewCitationCore(actual, expected) {
+  if (expected === null) {
+    return actual === null;
+  }
+
+  return isReviewCitationStructure(actual) &&
+    actual.file === expected.file &&
+    actual.page === expected.page &&
+    actual.quote === expected.quote &&
+    actual.status === expected.status &&
+    !Object.hasOwn(actual, 'documentId');
+}
+
+function isValidMultipleAmendmentFinding(
+  finding,
+  obligation,
+  documents,
+  reviewAsOf
+) {
+  if (!Array.isArray(documents)) {
+    return false;
+  }
+
+  const allowed = new Set([
+    'id',
+    'title',
+    'base',
+    'amendment',
+    'amendmentResolution',
+    'deadline',
+    'evidenceKey'
+  ]);
+
+  if (
+    !Object.hasOwn(finding, 'amendmentResolution') ||
+    Object.keys(finding).some(key => !allowed.has(key))
+  ) {
+    return false;
+  }
+
+  let expected;
+
+  try {
+    expected = expectedMultipleAmendmentResolution(
+      obligation,
+      documents,
+      reviewAsOf
+    );
+  } catch {
+    return false;
+  }
+
+  if (!expected.verifiable) {
+    return false;
+  }
+
+  return (
+    matchesReviewCitationCore(
+      finding.base,
+      expected.base
+    ) &&
+    matchesReviewCitationCore(
+      finding.amendment,
+      expected.amendment
+    ) &&
+    finding.amendmentResolution ===
+      expected.amendmentResolution &&
+    finding.deadline === expected.deadline
+  );
+}
+
+function isValidReviewResponse(
+  data,
+  obligations,
+  reviewAsOf,
+  documents
+) {
+  if (
+    !Array.isArray(obligations) ||
+    !Array.isArray(data) ||
+    data.length !== obligations.length ||
+    !obligations.length
+  ) {
     return false;
   }
 
   const evidenceKeys = new Set();
+  const obligationIds = new Set();
+
   return data.every((finding, index) => {
     const obligation = obligations[index];
+
     if (
-      !isObject(finding) ||
-      finding.id !== obligation.id.trim() ||
-      finding.title !== obligation.title.trim() ||
-      !isCitation(finding.base) ||
-      (obligation.amendment ? !isCitation(finding.amendment) : finding.amendment !== null) ||
-      !hasText(finding.evidenceKey) ||
+      !isReviewRecord(finding) ||
+      !isReviewRecord(obligation) ||
+      !isReviewText(obligation.id) ||
+      !isReviewText(obligation.title)
+    ) {
+      return false;
+    }
+
+    const required = [
+      'id',
+      'title',
+      'base',
+      'amendment',
+      'deadline',
+      'evidenceKey'
+    ];
+
+    if (
+      !required.every(
+        key => Object.hasOwn(finding, key)
+      )
+    ) {
+      return false;
+    }
+
+    if (
+      finding.id !== obligation.id ||
+      finding.title !== obligation.title ||
+      obligationIds.has(finding.id) ||
+      !isReviewCitationStructure(finding.base) ||
+      (
+        Object.hasOwn(obligation, 'amendments')
+          ? (
+              finding.amendment !== null &&
+              !isReviewCitationStructure(finding.amendment)
+            )
+          : (
+              obligation.amendment
+                ? !isReviewCitationStructure(finding.amendment)
+                : finding.amendment !== null
+            )
+      ) ||
+      !isReviewSha256(finding.evidenceKey) ||
       evidenceKeys.has(finding.evidenceKey)
     ) {
       return false;
     }
 
+    obligationIds.add(finding.id);
     evidenceKeys.add(finding.evidenceKey);
-    if (finding.deadline === null) return true;
 
-    const applicable = finding.amendment ?? finding.base;
-    const deadline = finding.deadline;
-    return (
-      typeof deadline === 'string' &&
-      /^\d{4}-\d{2}-\d{2}$/.test(deadline) &&
-      deadline === obligation.proposedDeadline &&
-      finding.base.status === 'VERIFIED' &&
-      applicable.status === 'VERIFIED' &&
-      applicable.quote.includes(deadline)
-    );
+    if (Object.hasOwn(obligation, 'amendments')) {
+      return isValidMultipleAmendmentFinding(
+        finding,
+        obligation,
+        documents,
+        reviewAsOf
+      );
+    }
+
+    if (Object.hasOwn(finding, 'amendmentResolution')) {
+      return false;
+    }
+
+    const allowed = new Set([
+      'id',
+      'title',
+      'base',
+      'amendment',
+      'deadline',
+      'evidenceKey'
+    ]);
+
+    if (
+      Object.keys(finding).some(
+        key => !allowed.has(key)
+      )
+    ) {
+      return false;
+    }
+
+    return finding.deadline ===
+      expectedSingleAmendmentDeadline(
+        finding,
+        obligation,
+        reviewAsOf
+      );
   });
 }
 
@@ -2235,12 +4015,39 @@ $('review').onclick = () => run(async () => {
     throw Error(data?.error || 'Citation verification failed.');
   }
 
-  if (!isValidReviewResponse(data, snapshot.payload.obligations)) {
+  if (!isValidReviewResponse(
+    data,
+    snapshot.payload.obligations,
+    snapshot.payload.reviewAsOf,
+    snapshot.payload.documents
+  )) {
     throw Error('Invalid citation verification response.');
   }
 
-  results = data;
-  render();
+  const capturedEvidenceValidation =
+    await validateCapturedReviewEvidence(data, snapshot);
+
+  if (!isReviewSnapshotCurrent(snapshot)) {
+    rejectStaleReviewResponse();
+    return;
+  }
+
+  if (capturedEvidenceValidation?.valid !== true) {
+    throw Error(
+      'Citation evidence verification failed. ' +
+      'Review results were not published.'
+    );
+  }
+
+  results = freezeReviewSnapshot(data);
+  publishedReviewSnapshot = snapshot;
+
+  try {
+    render();
+  } catch (error) {
+    invalidateObligationReview();
+    throw error;
+  }
 
   $('feedback').textContent =
     `${results.length} obligations checked.`;
@@ -2661,8 +4468,7 @@ function renderPdfRegister(records) {
   }
 
   if (selectionChanged) {
-    results = [];
-    $('results').replaceChildren();
+    invalidateObligationReview();
     $('feedback').textContent =
       'Selected PDF evidence is no longer available.';
     showDocuments();
@@ -2754,8 +4560,7 @@ function renderPdfRegister(records) {
         pdfSelectionRevision += 1;
       }
 
-      results = [];
-      $('results').replaceChildren();
+      invalidateObligationReview();
       $('feedback').textContent =
         'Evidence selection changed. Verify citations again.';
 
@@ -2840,6 +4645,147 @@ function renderPdfRegister(records) {
   }
 }
 
+function validateIncomingTextDocuments(records) {
+  if (!Array.isArray(records)) {
+    throw Error('Invalid text document collection.');
+  }
+
+  const names = new Set();
+
+  for (const record of records) {
+    if (
+      !record ||
+      typeof record !== 'object' ||
+      Array.isArray(record) ||
+      typeof record.name !== 'string' ||
+      !record.name.trim() ||
+      typeof record.text !== 'string' ||
+      Object.hasOwn(record, 'documentId')
+    ) {
+      throw Error('Invalid text document record.');
+    }
+
+    if (names.has(record.name)) {
+      throw Error(`Duplicate text document: ${record.name}`);
+    }
+
+    names.add(record.name);
+  }
+
+  return structuredClone(records);
+}
+
+function validateIncomingPdfRegister(records) {
+  if (!Array.isArray(records)) {
+    throw Error('Invalid PDF register collection.');
+  }
+
+  const ids = new Set();
+
+  const pageStatuses = new Set([
+    'EXTRACTED',
+    'NO_EXTRACTABLE_TEXT',
+    'EXTRACTION_FAILED'
+  ]);
+
+  for (const record of records) {
+    if (
+      !record ||
+      typeof record !== 'object' ||
+      Array.isArray(record) ||
+      typeof record.documentId !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(record.documentId) ||
+      record.fingerprint !== record.documentId ||
+      record.format !== 'PDF' ||
+      typeof record.name !== 'string' ||
+      !record.name.trim() ||
+      !Array.isArray(record.filenames) ||
+      !record.filenames.includes(record.name) ||
+      !record.filenames.every(name =>
+        typeof name === 'string' && name.trim()
+      ) ||
+      !Number.isInteger(record.sizeBytes) ||
+      record.sizeBytes < 1 ||
+      !Number.isInteger(record.pageCount) ||
+      record.pageCount < 1 ||
+      !Array.isArray(record.pages) ||
+      record.pages.length !== record.pageCount ||
+      !Number.isInteger(record.extractedPages) ||
+      !Number.isInteger(record.evidenceGaps)
+    ) {
+      throw Error('Invalid PDF register record.');
+    }
+
+    if (ids.has(record.documentId)) {
+      throw Error('Duplicate PDF document identifier.');
+    }
+
+    ids.add(record.documentId);
+
+    let extracted = 0;
+
+    for (let index = 0; index < record.pages.length; index++) {
+      const page = record.pages[index];
+
+      if (
+        !page ||
+        page.page !== index + 1 ||
+        !pageStatuses.has(page.status)
+      ) {
+        throw Error('Invalid PDF page metadata.');
+      }
+
+      if (page.status === 'EXTRACTED') {
+        extracted++;
+      }
+    }
+
+    const gaps = record.pageCount - extracted;
+
+    const expectedStatus =
+      extracted === record.pageCount
+        ? 'COMPLETE'
+        : extracted === 0
+          ? 'UNREADABLE'
+          : 'PARTIAL';
+
+    if (
+      record.extractedPages !== extracted ||
+      record.evidenceGaps !== gaps ||
+      record.extractionStatus !== expectedStatus
+    ) {
+      throw Error('Inconsistent PDF extraction metadata.');
+    }
+  }
+
+  return structuredClone(records);
+}
+
+function prepareIncomingSample(sample) {
+  if (
+    !sample ||
+    typeof sample !== 'object' ||
+    Array.isArray(sample)
+  ) {
+    throw Error('Invalid fictional credit file.');
+  }
+
+  const nextDocuments =
+    validateIncomingTextDocuments(sample.documents);
+
+  const nextObligations =
+    validateObligationCandidates(sample.obligations);
+
+  if (!nextDocuments.length || !nextObligations.length) {
+    throw Error('Fictional credit file is incomplete.');
+  }
+
+  return {
+    documents: nextDocuments,
+    obligations: nextObligations
+  };
+}
+
 async function fetchPdfRegister() {
   const response = await fetch('/pdf/documents', {
     cache: 'no-store'
@@ -2851,7 +4797,7 @@ async function fetchPdfRegister() {
     throw Error(data.error || 'Could not retrieve PDF register.');
   }
 
-  return data;
+  return validateIncomingPdfRegister(data);
 }
 
 async function refreshPdfRegister() {
@@ -2884,18 +4830,74 @@ $('pdf-refresh').onclick = () => runPdfAction(async () => {
   $('pdf-feedback').textContent = 'Document register refreshed.';
 });
 
+async function fingerprintPdfFile(file) {
+  const bytes = await file.arrayBuffer();
+
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    bytes
+  );
+
+  return Array.from(new Uint8Array(digest))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function validatePdfImportResponse(
+  record,
+  status,
+  file,
+  fingerprint
+) {
+  if (
+    !record ||
+    typeof record !== 'object' ||
+    Array.isArray(record) ||
+    typeof record.duplicate !== 'boolean'
+  ) {
+    throw Error('Invalid PDF import response.');
+  }
+
+  const [validated] =
+    validateIncomingPdfRegister([record]);
+
+  if (
+    validated.documentId !== fingerprint ||
+    validated.fingerprint !== fingerprint ||
+    validated.sizeBytes !== file.size ||
+    !validated.filenames.includes(file.name)
+  ) {
+    throw Error(
+      'PDF import response does not match the submitted file.'
+    );
+  }
+
+  const expectedStatus =
+    validated.duplicate ? 200 : 201;
+
+  if (status !== expectedStatus) {
+    throw Error(
+      'PDF import status and duplicate indicator disagree.'
+    );
+  }
+
+  return validated;
+}
+
 $('pdf-import').onclick = () => runPdfAction(async () => {
-  const files = Array.from($('pdf-files').files);
+  const input = $('pdf-files');
+  const files = Array.from(input.files);
 
   if (!files.length) {
     throw Error('Choose at least one PDF document.');
   }
 
-  let imported = 0;
-  let duplicates = 0;
-  const failures = [];
+  const outcomes = [];
+  const retryFiles = [];
 
   for (const file of files) {
+    let requestStarted = false;
+
     try {
       if (!/\.pdf$/i.test(file.name)) {
         throw Error('Only PDF documents are supported.');
@@ -2906,7 +4908,15 @@ $('pdf-import').onclick = () => runPdfAction(async () => {
       }
 
       $('pdf-feedback').textContent =
+        `Verifying ${file.name}...`;
+
+      const fingerprint =
+        await fingerprintPdfFile(file);
+
+      $('pdf-feedback').textContent =
         `Importing ${file.name}...`;
+
+      requestStarted = true;
 
       const response = await fetch('/pdf/import', {
         method: 'POST',
@@ -2917,37 +4927,126 @@ $('pdf-import').onclick = () => runPdfAction(async () => {
         body: file
       });
 
-      const record = await response.json();
-
       if (!response.ok) {
-        throw Error(record.error || 'PDF import failed.');
+        let message = `HTTP ${response.status}`;
+
+        try {
+          const errorRecord = await response.json();
+
+          if (
+            errorRecord &&
+            typeof errorRecord.error === 'string' &&
+            errorRecord.error.trim()
+          ) {
+            message += `: ${errorRecord.error}`;
+          }
+        } catch {
+          // Preserve the HTTP status if the body is unreadable.
+        }
+
+        const rejected =
+          response.status >= 400 &&
+          response.status < 500 &&
+          response.status !== 408;
+
+        outcomes.push({
+          name: file.name,
+          status: rejected ? 'REJECTED' : 'UNCERTAIN',
+          message
+        });
+
+        retryFiles.push(file);
+        continue;
       }
 
-      if (record.duplicate) {
-        duplicates++;
-      } else {
-        imported++;
-      }
+      const record = validatePdfImportResponse(
+        await response.json(),
+        response.status,
+        file,
+        fingerprint
+      );
+
+      outcomes.push({
+        name: file.name,
+        status: record.duplicate
+          ? 'DUPLICATE'
+          : 'IMPORTED',
+        message: record.documentId
+      });
 
     } catch (error) {
-      failures.push(`${file.name}: ${error.message}`);
+      outcomes.push({
+        name: file.name,
+        status: requestStarted
+          ? 'UNCERTAIN'
+          : 'REJECTED',
+        message: error.message
+      });
+
+      retryFiles.push(file);
     }
   }
 
-  $('pdf-files').value = '';
+  const count = status =>
+    outcomes.filter(
+      outcome => outcome.status === status
+    ).length;
 
   const summary =
-    `${imported} imported | ${duplicates} duplicates | ` +
-    `${failures.length} failed`;
+    `${count('IMPORTED')} imported | ` +
+    `${count('DUPLICATE')} duplicates | ` +
+    `${count('REJECTED')} rejected | ` +
+    `${count('UNCERTAIN')} uncertain`;
+
+  const details = outcomes.map(outcome =>
+    `${outcome.name}: ${outcome.status} — ${outcome.message}`
+  );
+
+  let registerFeedback;
 
   try {
     await refreshPdfRegister();
+
+    registerFeedback =
+      'Document register refreshed.';
+
   } catch (error) {
-    failures.push(`Register refresh failed: ${error.message}`);
+    registerFeedback =
+      `Register refresh failed: ${error.message}. ` +
+      'Previous register retained. Refresh again before relying on new imports.';
   }
 
-  $('pdf-feedback').textContent =
-    [summary, ...failures].join(' — ');
+  let retryFeedback;
+
+  try {
+    const retrySelection = new DataTransfer();
+
+    for (const file of retryFiles) {
+      retrySelection.items.add(file);
+    }
+
+    input.files = retrySelection.files;
+
+    retryFeedback = retryFiles.length
+      ? `${retryFiles.length} files retained for retry.`
+      : 'All submitted files have confirmed outcomes.';
+
+  } catch {
+    retryFeedback =
+      'File selection could not be updated. Review the outcomes before retrying.';
+  }
+
+  const uncertaintyFeedback = count('UNCERTAIN')
+    ? 'Uncertain imports may already exist in the repository. Refresh or retry to verify.'
+    : '';
+
+  $('pdf-feedback').textContent = [
+    summary,
+    ...details,
+    registerFeedback,
+    retryFeedback,
+    uncertaintyFeedback
+  ].filter(Boolean).join(' — ');
 });
 
 $('editor-amendment-required').addEventListener(
