@@ -17,3 +17,5 @@ jobs:
       - run: npm ci
       - name: Run backend tests
         run: node --test tests/document-register.test.js tests/fingerprint.test.js tests/pdf-extractor.test.js tests/pdf-repository.test.js
+      - name: Run server self-test
+        run: node server.js --test
