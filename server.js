@@ -7,8 +7,14 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { PersistentPdfRepository } = require('./persistent-pdf-repository');
 const { MAX_PDF_BYTES } = require('./pdf-extractor');
+const { openDatabase } = require('./database/sqlite-database');
+const { createPostgresDatabase } = require('./database/postgres-database');
+const { createPdfContentRepository } = require('./database/pdf-content-repository-factory');
+const { verifyPostgresMigrations } = require('./database/postgres-migration-verifier');
 
 let pdfRepository;
+let database;
+let pdfContentRepository;
 
 const port = Number(process.env.CED_PORT ?? 4176);
 
@@ -401,11 +407,49 @@ if (process.argv.includes('--test')) {
   console.log('PASS: Citation pages, exact excerpts, deadline evidence, missing amendments, and document version isolation.');
 } else {
   (async () => {
+    const databaseDriver = (
+      process.env.CED_DATABASE_DRIVER || 'sqlite'
+    ).toLowerCase();
+
+    if (databaseDriver === 'sqlite') {
+      database = openDatabase();
+      console.log('SQLite database opened and migrations applied.');
+    } else if (databaseDriver === 'postgres') {
+      database = createPostgresDatabase();
+
+      const verifiedMigrations =
+        await verifyPostgresMigrations(database);
+
+      console.log(
+        'PostgreSQL database connected; ' +
+        verifiedMigrations + ' migration(s) verified.'
+      );
+    } else {
+      throw new Error(
+        'CED_DATABASE_DRIVER must be sqlite or postgres.'
+      );
+    }
+
     pdfRepository = await PersistentPdfRepository.open();
     console.log('Persistent PDF repository recovered successfully.');
 
+    pdfContentRepository = createPdfContentRepository({
+      driver: databaseDriver,
+      database
+    });
+
+    const reconciledContent = await pdfContentRepository.reconcile(
+      pdfRepository.list()
+    );
+
+    console.log(
+      databaseDriver.toUpperCase() +
+      ' PDF content catalog reconciled: ' +
+      reconciledContent.length + ' document(s).'
+    );
+
     const pagePath = join(__dirname, 'index.html');
-  http.createServer(async (request, response) => {
+  const server = http.createServer(async (request, response) => {
     function send(status, content, type = 'application/json; charset=utf-8') {
       response.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
       response.end(type.startsWith('application/json') ? JSON.stringify(content) : content);
@@ -606,6 +650,8 @@ if (process.argv.includes('--test')) {
           Buffer.concat(pdfChunks)
         );
 
+        await pdfContentRepository.register(record);
+
         return send(
           record.duplicate ? 200 : 201,
           record
@@ -630,11 +676,67 @@ if (process.argv.includes('--test')) {
     } catch (error) {
       return send(400, { error: error.message });
     }
-    }).listen(port, '127.0.0.1', () => {
-      console.log(`Covenant Evidence Desk is running at ${origin}/`);
-      console.log('Press Ctrl+C to stop.');
     });
-  })().catch(error => {
+
+    let shuttingDown = false;
+
+    async function shutdown(signal) {
+      if (shuttingDown) return;
+      shuttingDown = true;
+
+      console.log(`${signal} received. Shutting down...`);
+
+      try {
+        if (server.listening) {
+          await new Promise((resolve, reject) => {
+            server.close(error => {
+              if (error) reject(error);
+              else resolve();
+            });
+          });
+        }
+
+        if (database) {
+          await database.close();
+          database = null;
+        }
+
+        console.log('HTTP server and database closed.');
+      } catch (error) {
+        console.error('Shutdown failed:', error);
+        process.exitCode = 1;
+      }
+    }
+
+    await new Promise((resolve, reject) => {
+      const onListenError = error => reject(error);
+
+      server.once('error', onListenError);
+
+      server.listen(port, '127.0.0.1', () => {
+        server.removeListener('error', onListenError);
+        resolve();
+      });
+    });
+
+    server.on('error', error => {
+      console.error('HTTP server error:', error);
+      shutdown('SERVER_ERROR');
+    });
+
+    process.once('SIGINT', () => shutdown('SIGINT'));
+    process.once('SIGTERM', () => shutdown('SIGTERM'));
+
+    console.log(`Covenant Evidence Desk is running at ${origin}/`);
+    console.log('Press Ctrl+C to stop.');
+  })().catch(async error => {
+    if (database) {
+      try {
+        await database.close();
+      } catch {
+        // Preserve the original startup error.
+      }
+    }
     console.error('Covenant Evidence Desk startup failed:', error);
     process.exitCode = 1;
   });
