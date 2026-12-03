@@ -5,12 +5,17 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { PdfRepository } = require('./pdf-repository');
+const { PersistentPdfRepository } = require('./persistent-pdf-repository');
 const { MAX_PDF_BYTES } = require('./pdf-extractor');
 
-const pdfRepository = new PdfRepository();
+let pdfRepository;
 
-const port = 4176;
+const port = Number(process.env.CED_PORT ?? 4176);
+
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error('CED_PORT must be an integer between 1 and 65535.');
+}
+
 const host = `127.0.0.1:${port}`;
 const origin = `http://${host}`;
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -395,7 +400,11 @@ if (process.argv.includes('--test')) {
 
   console.log('PASS: Citation pages, exact excerpts, deadline evidence, missing amendments, and document version isolation.');
 } else {
-  const pagePath = join(__dirname, 'index.html');
+  (async () => {
+    pdfRepository = await PersistentPdfRepository.open();
+    console.log('Persistent PDF repository recovered successfully.');
+
+    const pagePath = join(__dirname, 'index.html');
   http.createServer(async (request, response) => {
     function send(status, content, type = 'application/json; charset=utf-8') {
       response.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -512,6 +521,25 @@ if (process.argv.includes('--test')) {
       }
 
       if (
+        request.method === 'OPTIONS' &&
+        request.url === '/pdf/import'
+      ) {
+        if (request.headers.origin !== origin) {
+          return send(403, {
+            error: 'Submit PDF imports from the local app.'
+          });
+        }
+
+        response.writeHead(204, {
+          'Access-Control-Allow-Origin': origin,
+          'Access-Control-Allow-Methods': 'POST',
+          'Access-Control-Allow-Headers': 'Content-Type, X-Document-Name',
+          'Vary': 'Origin'
+        });
+
+        return response.end();
+      }
+      if (
         request.method === 'POST' &&
         request.url === '/pdf/import'
       ) {
@@ -602,8 +630,12 @@ if (process.argv.includes('--test')) {
     } catch (error) {
       return send(400, { error: error.message });
     }
-  }).listen(port, '127.0.0.1', () => {
-    console.log(`Covenant Evidence Desk is running at ${origin}/`);
-    console.log('Press Ctrl+C to stop.');
+    }).listen(port, '127.0.0.1', () => {
+      console.log(`Covenant Evidence Desk is running at ${origin}/`);
+      console.log('Press Ctrl+C to stop.');
+    });
+  })().catch(error => {
+    console.error('Covenant Evidence Desk startup failed:', error);
+    process.exitCode = 1;
   });
 }

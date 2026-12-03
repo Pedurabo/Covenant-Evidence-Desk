@@ -4315,21 +4315,36 @@ async function openOriginalPdf(record, initialPage = 1) {
     $('pdf-render-status').textContent =
       'Retrieving original PDF bytes...';
 
-    const originalResponse = await fetch(originalUrl, {
-      method: 'GET',
-      cache: 'no-store',
-      credentials: 'same-origin'
+    const originalResponse = await new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+
+      request.open('GET', originalUrl, true);
+      request.responseType = 'arraybuffer';
+      request.setRequestHeader('Cache-Control', 'no-cache');
+
+      request.onload = () => {
+        if (request.status < 200 || request.status >= 300) {
+          reject(Error(
+            `Original PDF retrieval failed: HTTP ${request.status}`
+          ));
+          return;
+        }
+
+        resolve(request);
+      };
+
+      request.onerror = () => {
+        reject(Error('Original PDF network request failed.'));
+      };
+
+      request.onabort = () => {
+        reject(Error('Original PDF request was aborted.'));
+      };
+
+      request.send();
     });
 
-    if (!originalResponse.ok) {
-      throw Error(
-        `Original PDF retrieval failed: HTTP ${originalResponse.status}`
-      );
-    }
-
-    const bytes = new Uint8Array(
-      await originalResponse.arrayBuffer()
-    );
+    const bytes = new Uint8Array(originalResponse.response);
 
     if (generation !== pdfGeneration) return;
 
