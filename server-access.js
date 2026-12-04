@@ -1,0 +1,138 @@
+﻿'use strict';
+
+const { IdentityAuthRepository } = require('./database/identity-auth-repository');
+const { IdentityAuthService } = require('./identity-auth-service');
+const { OrganisationAccessRepository } = require('./database/organisation-access-repository');
+const { OrganisationAccessService } = require('./organisation-access-service');
+const { SqlitePdfOwnershipRepository } = require('./database/sqlite-pdf-ownership-repository');
+const { PostgresPdfOwnershipRepository } = require('./database/postgres-pdf-ownership-repository');
+const { PdfOwnershipService } = require('./pdf-ownership-service');
+
+const SESSION_COOKIE = 'ced_session';
+
+function createServerAccess({ driver, database }) {
+  if (!['sqlite', 'postgres'].includes(driver)) {
+    throw new TypeError('Unsupported database driver.');
+  }
+
+  if (!database) {
+    throw new TypeError('A database connection is required.');
+  }
+
+  const identityRepository = new IdentityAuthRepository({
+    driver,
+    database
+  });
+
+  const identityService = new IdentityAuthService(identityRepository);
+
+  const accessRepository = new OrganisationAccessRepository({
+    driver,
+    database
+  });
+
+  const accessService = new OrganisationAccessService(accessRepository, {
+    organisationPermissions: {},
+    workspacePermissions: {
+      workspace_admin: [
+        'pdf:read',
+        'pdf:assign',
+        'review:run'
+      ]
+    }
+  });
+
+  const ownershipRepository = driver === 'sqlite'
+    ? new SqlitePdfOwnershipRepository(database)
+    : new PostgresPdfOwnershipRepository(database);
+
+  const ownershipService = new PdfOwnershipService({
+    repository: ownershipRepository,
+    accessService
+  });
+
+  return Object.freeze({
+    identityService,
+    accessService,
+    ownershipService
+  });
+}
+
+function readSessionToken(request) {
+  const header = request.headers.cookie;
+
+  if (typeof header !== 'string' || !header) {
+    return null;
+  }
+
+  for (const part of header.split(';')) {
+    const separator = part.indexOf('=');
+
+    if (separator < 0) continue;
+
+    const name = part.slice(0, separator).trim();
+
+    if (name !== SESSION_COOKIE) continue;
+
+    const value = part.slice(separator + 1).trim();
+
+    return /^[A-Za-z0-9_-]{40,60}$/.test(value)
+      ? value
+      : null;
+  }
+
+  return null;
+}
+
+function sessionCookie(token, expiresAt, now = Date.now()) {
+  if (
+    typeof token !== 'string' ||
+    !/^[A-Za-z0-9_-]{40,60}$/.test(token)
+  ) {
+    throw new TypeError('A valid session token is required.');
+  }
+
+  const expiry = new Date(expiresAt).getTime();
+
+  if (!Number.isFinite(expiry) || expiry <= now) {
+    throw new TypeError('A valid future session expiry is required.');
+  }
+
+  const maxAge = Math.max(0, Math.floor((expiry - now) / 1000));
+
+  return `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+}
+
+function clearedSessionCookie() {
+  return `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
+}
+
+function getWorkspaceContext(url) {
+  const organisationId = url.searchParams.get('organisationId');
+  const workspaceId = url.searchParams.get('workspaceId');
+
+  if (
+    !organisationId ||
+    !organisationId.trim() ||
+    !workspaceId ||
+    !workspaceId.trim()
+  ) {
+    const error = new Error('Select an organisation and workspace.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  return Object.freeze({
+    organisationId: organisationId.trim(),
+    workspaceId: workspaceId.trim()
+  });
+}
+
+module.exports = {
+  SESSION_COOKIE,
+  createServerAccess,
+  readSessionToken,
+  sessionCookie,
+  clearedSessionCookie,
+  getWorkspaceContext
+};

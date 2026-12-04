@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -290,6 +290,32 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
   <p>Verify reporting clauses and confirm applicable deadlines.</p>
 </header>
 <main>
+  <section id="authentication-panel" aria-label="Account access">
+    <h2>Account access</h2>
+
+    <form id="auth-login-form">
+      <label for="auth-email">Email address</label>
+      <input id="auth-email" type="email"
+             autocomplete="username" required>
+
+      <label for="auth-password">Password</label>
+      <input id="auth-password" type="password"
+             autocomplete="current-password" required>
+
+      <button id="auth-login" type="submit">Sign in</button>
+    </form>
+
+    <div id="auth-session-panel" hidden>
+      <p>Signed in as <strong id="auth-user"></strong></p>
+      <label for="workspace-select">Active workspace</label>
+      <select id="workspace-select"></select>
+      <button id="auth-logout" type="button">Sign out</button>
+    </div>
+
+    <p id="auth-status" role="status" aria-live="polite">
+      Checking authentication...
+    </p>
+  </section>
   <section>
     <h2>Review inputs</h2>
     <button id="sample">Load fictional credit file</button>
@@ -662,6 +688,202 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 'use strict';
 
 const $ = id => document.getElementById(id);
+// DEV-04: authenticated account and workspace state.
+let authenticatedUser = null;
+let availableWorkspaces = [];
+let activeWorkspace = null;
+
+function workspaceUrl(path) {
+  if (!activeWorkspace) {
+    throw Error('Sign in and select a workspace first.');
+  }
+
+  const separator = path.includes('?') ? '&' : '?';
+
+  return path + separator + new URLSearchParams({
+    organisationId: activeWorkspace.organisationId,
+    workspaceId: activeWorkspace.workspaceId
+  }).toString();
+}
+
+function renderAuthenticationState() {
+  $('auth-login-form').hidden = Boolean(authenticatedUser);
+  $('auth-session-panel').hidden = !authenticatedUser;
+
+  $('auth-user').textContent =
+    authenticatedUser?.displayName ||
+    authenticatedUser?.email ||
+    '';
+
+  const selector = $('workspace-select');
+  selector.replaceChildren();
+
+  for (const workspace of availableWorkspaces) {
+    const option = document.createElement('option');
+    option.value = workspace.workspaceId;
+    option.textContent =
+      `${workspace.organisationName} — ${workspace.workspaceName}`;
+    selector.appendChild(option);
+  }
+
+  if (activeWorkspace) {
+    selector.value = activeWorkspace.workspaceId;
+  }
+}
+
+async function activateWorkspace(workspace) {
+  const changed =
+    activeWorkspace?.organisationId !== workspace?.organisationId ||
+    activeWorkspace?.workspaceId !== workspace?.workspaceId;
+
+  activeWorkspace = workspace || null;
+
+  if (changed) {
+    selectedPdfDocuments.clear();
+    editorPdfRecords = [];
+
+    renderPdfRegister([]);
+    synchronizeEditorDocumentSelectors();
+    showDocuments();
+    invalidateObligationReview();
+  }
+
+  renderAuthenticationState();
+  synchronizeExecutionControls();
+
+  if (activeWorkspace) {
+    await runPdfAction(refreshPdfRegister);
+  }
+}
+
+async function applyAuthenticatedSession(payload) {
+  if (
+    !payload ||
+    !payload.user ||
+    !Array.isArray(payload.workspaces)
+  ) {
+    throw Error('The server returned an invalid session.');
+  }
+
+  authenticatedUser = payload.user;
+  availableWorkspaces = payload.workspaces;
+
+  const selected = availableWorkspaces[0] || null;
+  await activateWorkspace(selected);
+
+  $('auth-status').textContent = activeWorkspace
+    ? 'Signed in successfully.'
+    : 'Your account has no active workspace.';
+}
+
+$('auth-login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+
+  const button = $('auth-login');
+  button.disabled = true;
+  $('auth-status').textContent = 'Signing in...';
+
+  try {
+    const response = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        email: $('auth-email').value.trim(),
+        password: $('auth-password').value
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw Error(data.error || 'Sign-in failed.');
+    }
+
+    $('auth-password').value = '';
+    await applyAuthenticatedSession(data);
+
+  } catch (error) {
+    $('auth-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('workspace-select').addEventListener('change', async () => {
+  const workspace = availableWorkspaces.find(
+    item => item.workspaceId === $('workspace-select').value
+  );
+
+  if (!workspace) return;
+
+  try {
+    await activateWorkspace(workspace);
+    $('auth-status').textContent = 'Workspace changed.';
+  } catch (error) {
+    $('auth-status').textContent = error.message;
+  }
+});
+
+$('auth-logout').addEventListener('click', async () => {
+  const button = $('auth-logout');
+  button.disabled = true;
+
+  try {
+    const response = await fetch('/api/logout', {
+      method: 'POST',
+      credentials: 'same-origin'
+    });
+
+    if (!response.ok) {
+      throw Error('Could not sign out.');
+    }
+
+    authenticatedUser = null;
+    availableWorkspaces = [];
+    activeWorkspace = null;
+
+    selectedPdfDocuments.clear();
+    editorPdfRecords = [];
+
+    renderPdfRegister([]);
+    renderAuthenticationState();
+    synchronizeExecutionControls();
+    synchronizeEditorDocumentSelectors();
+    showDocuments();
+    invalidateObligationReview();
+
+    $('auth-status').textContent = 'You have signed out.';
+
+  } catch (error) {
+    $('auth-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function initializeAuthentication() {
+  renderAuthenticationState();
+
+  try {
+    const response = await fetch('/api/session', {
+      cache: 'no-store',
+      credentials: 'same-origin'
+    });
+
+    if (!response.ok) {
+      $('auth-status').textContent =
+        'Please sign in to access your workspace.';
+      return;
+    }
+
+    await applyAuthenticatedSession(await response.json());
+
+  } catch (error) {
+    $('auth-status').textContent =
+      'Could not restore your session: ' + error.message;
+  }
+}
 const storageKey = 'covenant-evidence-desk-v1';
 let documents = [];
 let textEvidenceRevision = 0;
@@ -1717,7 +1939,7 @@ function renderObligationRegister() {
     add(
       'td',
       agreement.file +
-        (agreement.page ? ` · Page ${agreement.page}` : ''),
+        (agreement.page ? ` Â· Page ${agreement.page}` : ''),
       row
     );
 
@@ -1728,8 +1950,8 @@ function renderObligationRegister() {
       amendment
         ? amendment.file +
           (amendment.page
-            ? ` · Page ${amendment.page}`
-            : ' · Evidence pending')
+            ? ` Â· Page ${amendment.page}`
+            : ' Â· Evidence pending')
         : 'Not specified',
       row
     );
@@ -1980,7 +2202,7 @@ function confirmations() {
 function citationCard(title, citation, parent) {
   const card = add('div', '', parent);
   add('h3', title, card);
-  add('p', citation.page === null ? citation.file : `${citation.file} · Page ${citation.page}`, card);
+  add('p', citation.page === null ? citation.file : `${citation.file} Â· Page ${citation.page}`, card);
   const labels = {
     VERIFIED: 'Excerpt verified',
     DOCUMENT_MISSING: 'Referenced document missing',
@@ -2009,7 +2231,7 @@ function citationCard(title, citation, parent) {
         button.disabled = true;
 
         const response = await fetch(
-          `/pdf/documents/${citation.documentId}`,
+          workspaceUrl(`/pdf/documents/${citation.documentId}`),
           { cache: 'no-store' }
         );
 
@@ -2063,10 +2285,10 @@ function render() {
       continue;
     }
 
-    add('p', `Candidate deadline · ${result.deadline}`, card);
+    add('p', `Candidate deadline Â· ${result.deadline}`, card);
     if (Object.hasOwn(saved, result.evidenceKey)) {
       if (saved[result.evidenceKey]?.deadline === result.deadline) {
-        add('p', `Confirmed · ${result.deadline}`, card);
+        add('p', `Confirmed Â· ${result.deadline}`, card);
       } else {
         add(
           'p',
@@ -2353,23 +2575,34 @@ function rejectStaleReviewResponse() {
 
 function synchronizeExecutionControls() {
   const locked = busy || pdfBusy;
+  const workspaceLocked = locked || !activeWorkspace;
 
   for (const id of [
     'sample',
     'documents',
     'obligations',
-    'review',
-    'pdf-files',
-    'pdf-import',
-    'pdf-refresh',
     'obligation-editor-fields'
   ]) {
     $(id).disabled = locked;
   }
 
+  for (const id of [
+    'review',
+    'pdf-files',
+    'pdf-import',
+    'pdf-refresh'
+  ]) {
+    $(id).disabled = workspaceLocked;
+  }
+
   for (const control of document.querySelectorAll(
     '#pdf-register-body input[type="checkbox"], ' +
-    '#editor-register-body button, ' +
+    '#editor-register-body button'
+  )) {
+    control.disabled = workspaceLocked;
+  }
+
+  for (const control of document.querySelectorAll(
     '#results button.deadline-confirmation'
   )) {
     control.disabled = locked;
@@ -3994,7 +4227,7 @@ function isValidReviewResponse(
 $('review').onclick = () => run(async () => {
   const snapshot = createReviewRequestSnapshot();
 
-  const response = await fetch('/review', {
+  const response = await fetch(workspaceUrl('/review'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: snapshot.requestBody
@@ -4277,7 +4510,7 @@ async function openOriginalPdf(record, initialPage = 1) {
   pdfZoom = 1;
 
   const originalUrl =
-    `/pdf/documents/${record.documentId}/original`;
+    workspaceUrl(`/pdf/documents/${record.documentId}/original`);
 
   $('pdf-viewer-name').textContent = record.name;
 
@@ -4802,7 +5035,7 @@ function prepareIncomingSample(sample) {
 }
 
 async function fetchPdfRegister() {
-  const response = await fetch('/pdf/documents', {
+  const response = await fetch(workspaceUrl('/pdf/documents'), {
     cache: 'no-store'
   });
 
@@ -4933,7 +5166,7 @@ $('pdf-import').onclick = () => runPdfAction(async () => {
 
       requestStarted = true;
 
-      const response = await fetch('/pdf/import', {
+      const response = await fetch(workspaceUrl('/pdf/import'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/pdf',
@@ -5014,7 +5247,7 @@ $('pdf-import').onclick = () => runPdfAction(async () => {
     `${count('UNCERTAIN')} uncertain`;
 
   const details = outcomes.map(outcome =>
-    `${outcome.name}: ${outcome.status} — ${outcome.message}`
+    `${outcome.name}: ${outcome.status} â€” ${outcome.message}`
   );
 
   let registerFeedback;
@@ -5061,7 +5294,7 @@ $('pdf-import').onclick = () => runPdfAction(async () => {
     registerFeedback,
     retryFeedback,
     uncertaintyFeedback
-  ].filter(Boolean).join(' — ');
+  ].filter(Boolean).join(' â€” ');
 });
 
 $('editor-amendment-required').addEventListener(
@@ -5092,6 +5325,10 @@ synchronizeObligationState();
 
 initializeObligationEditor();
 
-runPdfAction(refreshPdfRegister);
+initializeAuthentication();
 </script>
 </html>
+
+
+
+

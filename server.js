@@ -11,6 +11,8 @@ const { openDatabase } = require('./database/sqlite-database');
 const { createPostgresDatabase } = require('./database/postgres-database');
 const { createPdfContentRepository } = require('./database/pdf-content-repository-factory');
 const { verifyPostgresMigrations } = require('./database/postgres-migration-verifier');
+const { createServerAccess } = require('./server-access');
+const { createAccessHttpHandler } = require('./server-http-access');
 
 let pdfRepository;
 let database;
@@ -448,6 +450,22 @@ if (process.argv.includes('--test')) {
       reconciledContent.length + ' document(s).'
     );
 
+    const serverAccess = createServerAccess({
+      driver: databaseDriver,
+      database
+    });
+
+    const accessHttpHandler = createAccessHttpHandler({
+      serverAccess,
+      pdfRepository,
+      pdfContentRepository,
+      review,
+      origin,
+      maxPdfBytes: MAX_PDF_BYTES
+    });
+
+    console.log('Identity, workspace authorization and PDF ownership services initialized.');
+
     const pagePath = join(__dirname, 'index.html');
   const server = http.createServer(async (request, response) => {
     function send(status, content, type = 'application/json; charset=utf-8') {
@@ -457,6 +475,15 @@ if (process.argv.includes('--test')) {
 
     if (request.headers.host !== host) return send(403, { error: 'Use the local app address.' });
     try {
+      const requestUrl = new URL(request.url, origin);
+      const accessHandled = await accessHttpHandler(
+        request,
+        response,
+        requestUrl
+      );
+
+      if (accessHandled) return;
+
       if (
         request.method === 'GET' &&
         request.url.startsWith('/pdfjs/')
