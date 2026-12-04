@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -218,6 +218,122 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
   min-width: 0;
 }
 
+/* DEV-05-A5 persistent obligation and evidence workflow */
+.persistent-workflow {
+  margin: 24px 0;
+  padding: 22px;
+  border: 1px solid #d5e1e8;
+  border-radius: 12px;
+  background: #fff;
+}
+.persistent-workflow h2,
+.persistent-workflow h3 {
+  color: #102a3b;
+}
+.workflow-notice {
+  padding: 12px 16px;
+  margin: 12px 0 18px;
+  border-left: 3px solid #006455;
+  background: #edf3f6;
+  color: #365266;
+  font-size: .9rem;
+}
+.workflow-form {
+  display: grid;
+  gap: 14px;
+  max-width: 760px;
+  margin: 18px 0 24px;
+}
+.workflow-form label {
+  display: block;
+  margin-bottom: 5px;
+  color: #365266;
+  font-size: .9rem;
+  font-weight: 600;
+}
+.workflow-form input,
+.workflow-form select,
+.workflow-form textarea,
+.workflow-evidence-card select,
+.workflow-evidence-card textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #bdcdd6;
+  border-radius: 7px;
+  background: #fff;
+  color: #15283b;
+  font: inherit;
+}
+.workflow-form textarea,
+.workflow-evidence-card textarea {
+  min-height: 86px;
+  resize: vertical;
+}
+.workflow-list {
+  display: grid;
+  gap: 12px;
+}
+.workflow-record {
+  padding: 15px;
+  border: 1px solid #d5e1e8;
+  border-radius: 9px;
+  background: #fbfcfd;
+}
+.workflow-record h4 {
+  margin: 0 0 7px;
+  color: #102a3b;
+}
+.workflow-record p {
+  margin: 5px 0;
+  color: #496477;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.workflow-review-controls {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+  max-width: 560px;
+}
+.workflow-feedback {
+  min-height: 1.4em;
+  color: #365266;
+  font-size: .9rem;
+}
+.workflow-muted {
+  color: #617887;
+  font-size: .9rem;
+}
+.workflow-section {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid #d5e1e8;
+}
+.workflow-form button,
+.workflow-review-controls button,
+.workflow-refresh {
+  width: fit-content;
+  padding: 9px 15px;
+  border: 1px solid #9aafbc;
+  border-radius: 7px;
+  background: #edf3f6;
+  color: #102a3b;
+  font: inherit;
+  cursor: pointer;
+}
+.workflow-form button:disabled,
+.workflow-review-controls button:disabled,
+.workflow-refresh:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+@media (max-width: 720px) {
+  .persistent-workflow {
+    padding: 15px;
+  }
+}
 @media (max-width: 720px) {
   .obligation-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -567,7 +683,74 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 
     </div>
 
-    <details id="obligation-json-details">
+    <section id="persistent-workflow"
+         class="persistent-workflow"
+         aria-labelledby="persistent-workflow-heading">
+  <h2 id="persistent-workflow-heading">Workspace obligations and evidence</h2>
+  <p class="workflow-muted">
+    This register contains saved workspace records. It is separate from the
+    obligation review-preparation editor below.
+  </p>
+
+  <div class="workflow-notice">
+    Saved obligations must reference an existing agreement. Agreement
+    management is not yet available in this interface, so obligation creation
+    is intentionally not offered here. Evidence can be submitted as a
+    description and optionally linked to an existing saved obligation.
+    Attaching a PDF as a document version is not yet supported by this workflow.
+  </div>
+
+  <p id="workflow-status" class="workflow-feedback" role="status"
+     aria-live="polite">Sign in and select a workspace to load its records.</p>
+
+  <button id="workflow-refresh" class="workflow-refresh" type="button">
+    Refresh workspace records
+  </button>
+
+  <div class="workflow-section">
+    <h3>Saved obligations</h3>
+    <div id="workflow-obligations" class="workflow-list">
+      <p class="workflow-muted">Sign in to view saved obligations.</p>
+    </div>
+  </div>
+
+  <div class="workflow-section">
+    <h3>Submit evidence</h3>
+    <form id="workflow-evidence-form" class="workflow-form">
+      <div>
+        <label for="workflow-evidence-type">Evidence type</label>
+        <input id="workflow-evidence-type" maxlength="80"
+               value="document" required>
+      </div>
+      <div>
+        <label for="workflow-evidence-obligation">Related obligation (optional)</label>
+        <select id="workflow-evidence-obligation">
+          <option value="">No obligation link</option>
+        </select>
+      </div>
+      <div>
+        <label for="workflow-evidence-description">Evidence description</label>
+        <textarea id="workflow-evidence-description"
+                  maxlength="5000"
+                  required
+                  placeholder="Describe the evidence being submitted."></textarea>
+      </div>
+      <button id="workflow-evidence-submit" type="submit">
+        Submit evidence
+      </button>
+      <p id="workflow-submit-status" class="workflow-feedback"
+         role="status" aria-live="polite"></p>
+    </form>
+  </div>
+
+  <div class="workflow-section">
+    <h3>Evidence register and review</h3>
+    <div id="workflow-evidence" class="workflow-list">
+      <p class="workflow-muted">Sign in to view submitted evidence.</p>
+    </div>
+  </div>
+</section>
+<details id="obligation-json-details">
       <summary>Technical obligation data</summary>
 
       <label for="obligations">
@@ -731,6 +914,316 @@ function renderAuthenticationState() {
   }
 }
 
+let persistentObligations = [];
+let persistentEvidence = [];
+let workflowRefreshGeneration = 0;
+
+async function requestWorkflowJson(path, options = {}) {
+  const response = await fetch(workspaceUrl(path), {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    ...options
+  });
+
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    throw Error(payload?.error || `Workflow request failed (${response.status}).`);
+  }
+
+  return payload;
+}
+
+function workflowNode(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined && text !== null) {
+    element.textContent = String(text);
+  }
+  return element;
+}
+
+function renderPersistentWorkflow() {
+  const obligationHost = $('workflow-obligations');
+  const evidenceHost = $('workflow-evidence');
+  const obligationSelect = $('workflow-evidence-obligation');
+
+  obligationHost.replaceChildren();
+  evidenceHost.replaceChildren();
+
+  obligationSelect.replaceChildren();
+  const noLink = workflowNode('option', '', 'No obligation link');
+  noLink.value = '';
+  obligationSelect.appendChild(noLink);
+
+  for (const obligation of persistentObligations) {
+    const option = workflowNode(
+      'option',
+      '',
+      `${obligation.reference} — ${obligation.title}`
+    );
+    option.value = obligation.id;
+    obligationSelect.appendChild(option);
+
+    const card = workflowNode('article', 'workflow-record');
+    card.appendChild(workflowNode(
+      'h4',
+      '',
+      `${obligation.reference}: ${obligation.title}`
+    ));
+    card.appendChild(workflowNode('p', '', `Status: ${obligation.status}`));
+
+    if (obligation.description) {
+      card.appendChild(workflowNode('p', '', obligation.description));
+    }
+    if (obligation.dueDate) {
+      card.appendChild(workflowNode('p', '', `Due date: ${obligation.dueDate}`));
+    }
+    card.appendChild(workflowNode(
+      'p',
+      'workflow-muted',
+      `Agreement reference: ${obligation.agreementId}`
+    ));
+    obligationHost.appendChild(card);
+  }
+
+  if (!persistentObligations.length) {
+    obligationHost.appendChild(workflowNode(
+      'p',
+      'workflow-muted',
+      'No saved obligations are recorded in this workspace.'
+    ));
+  }
+
+  for (const evidence of persistentEvidence) {
+    const card = workflowNode('article', 'workflow-record');
+    card.appendChild(workflowNode(
+      'h4',
+      '',
+      `${evidence.evidenceType || 'Evidence'} · ${evidence.status}`
+    ));
+
+    if (evidence.description) {
+      card.appendChild(workflowNode('p', '', evidence.description));
+    }
+
+    if (evidence.obligationId) {
+      const related = persistentObligations.find(
+        item => item.id === evidence.obligationId
+      );
+      card.appendChild(workflowNode(
+        'p',
+        'workflow-muted',
+        related
+          ? `Related obligation: ${related.reference}`
+          : 'Related obligation is not present in the current list.'
+      ));
+    }
+
+    card.appendChild(workflowNode(
+      'p',
+      'workflow-muted',
+      `Submitted: ${evidence.submittedAt || evidence.createdAt || 'Date unavailable'}`
+    ));
+    card.appendChild(workflowNode(
+      'p',
+      'workflow-muted',
+      `Review note: ${evidence.reviewNote || 'No review note recorded.'}`
+    ));
+
+    const isSubmitter = evidence.submittedBy === authenticatedUser?.id;
+    const canReview = !isSubmitter &&
+      !['withdrawn', 'superseded'].includes(evidence.status);
+
+    if (canReview) {
+      const controls = workflowNode('div', 'workflow-review-controls');
+      const statusLabel = workflowNode('label', '', 'Review outcome');
+      const statusSelect = document.createElement('select');
+
+      for (const status of [
+        'under_review',
+        'verified',
+        'rejected',
+        'disputed'
+      ]) {
+        const option = workflowNode('option', '', status.replaceAll('_', ' '));
+        option.value = status;
+        statusSelect.appendChild(option);
+      }
+
+      statusLabel.appendChild(statusSelect);
+      controls.appendChild(statusLabel);
+
+      const noteLabel = workflowNode('label', '', 'Review note (optional)');
+      const note = document.createElement('textarea');
+      note.maxLength = 5000;
+      noteLabel.appendChild(note);
+      controls.appendChild(noteLabel);
+
+      const reviewButton = workflowNode('button', '', 'Save review');
+      reviewButton.type = 'button';
+      reviewButton.addEventListener('click', async () => {
+        reviewButton.disabled = true;
+        $('workflow-status').textContent = 'Saving evidence review...';
+
+        try {
+          await requestWorkflowJson(
+            `/api/evidence/${encodeURIComponent(evidence.id)}/review`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                status: statusSelect.value,
+                reviewNote: note.value
+              })
+            }
+          );
+
+          await refreshPersistentWorkflow();
+          $('workflow-status').textContent = 'Evidence review saved.';
+        } catch (error) {
+          $('workflow-status').textContent = error.message;
+        } finally {
+          reviewButton.disabled = false;
+        }
+      });
+
+      controls.appendChild(reviewButton);
+      card.appendChild(controls);
+    } else if (isSubmitter) {
+      card.appendChild(workflowNode(
+        'p',
+        'workflow-muted',
+        'You submitted this evidence. Another authorised workspace member must review it.'
+      ));
+    }
+
+    evidenceHost.appendChild(card);
+  }
+
+  if (!persistentEvidence.length) {
+    evidenceHost.appendChild(workflowNode(
+      'p',
+      'workflow-muted',
+      'No evidence records are currently listed in this workspace.'
+    ));
+  }
+}
+
+async function refreshPersistentWorkflow() {
+  const generation = ++workflowRefreshGeneration;
+  const requestedUserId = authenticatedUser?.id;
+  const requestedOrganisationId = activeWorkspace?.organisationId;
+  const requestedWorkspaceId = activeWorkspace?.workspaceId;
+
+  if (!activeWorkspace || !authenticatedUser) {
+    persistentObligations = [];
+    persistentEvidence = [];
+    renderPersistentWorkflow();
+    $('workflow-status').textContent =
+      'Sign in and select a workspace to load its records.';
+    return;
+  }
+
+  $('workflow-status').textContent = 'Loading workspace records...';
+
+  const results = await Promise.allSettled([
+    requestWorkflowJson('/api/obligations'),
+    requestWorkflowJson('/api/evidence')
+  ]);
+
+  if (
+    generation !== workflowRefreshGeneration ||
+    authenticatedUser?.id !== requestedUserId ||
+    activeWorkspace?.organisationId !== requestedOrganisationId ||
+    activeWorkspace?.workspaceId !== requestedWorkspaceId
+  ) {
+    return;
+  }
+
+  const messages = [];
+
+  if (results[0].status === 'fulfilled') {
+    if (!Array.isArray(results[0].value)) {
+      messages.push('The obligations response was invalid.');
+    } else {
+      persistentObligations = results[0].value;
+    }
+  } else {
+    messages.push(`Obligations: ${results[0].reason.message}`);
+  }
+
+  if (results[1].status === 'fulfilled') {
+    if (!Array.isArray(results[1].value)) {
+      messages.push('The evidence response was invalid.');
+    } else {
+      persistentEvidence = results[1].value;
+    }
+  } else {
+    messages.push(`Evidence: ${results[1].reason.message}`);
+  }
+
+  renderPersistentWorkflow();
+
+  $('workflow-status').textContent = messages.length
+    ? messages.join(' ')
+    : `Loaded ${persistentObligations.length} obligations and ${persistentEvidence.length} evidence records.`;
+}
+
+$('workflow-refresh').addEventListener('click', async () => {
+  const button = $('workflow-refresh');
+  button.disabled = true;
+  try {
+    await refreshPersistentWorkflow();
+  } catch (error) {
+    $('workflow-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('workflow-evidence-form').addEventListener('submit', async event => {
+  event.preventDefault();
+
+  const button = $('workflow-evidence-submit');
+  const description = $('workflow-evidence-description').value.trim();
+  const evidenceType = $('workflow-evidence-type').value.trim();
+  const obligationId = $('workflow-evidence-obligation').value || null;
+
+  if (!description || !evidenceType) {
+    $('workflow-submit-status').textContent =
+      'Enter an evidence type and description.';
+    return;
+  }
+
+  button.disabled = true;
+  $('workflow-submit-status').textContent = 'Submitting evidence...';
+
+  try {
+    await requestWorkflowJson('/api/evidence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        evidenceType,
+        description,
+        obligationId
+      })
+    });
+
+    $('workflow-evidence-description').value = '';
+    $('workflow-submit-status').textContent = 'Evidence submitted.';
+    await refreshPersistentWorkflow();
+  } catch (error) {
+    $('workflow-submit-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 async function activateWorkspace(workspace) {
   const changed =
     activeWorkspace?.organisationId !== workspace?.organisationId ||
@@ -739,6 +1232,11 @@ async function activateWorkspace(workspace) {
   activeWorkspace = workspace || null;
 
   if (changed) {
+    workflowRefreshGeneration++;
+    persistentObligations = [];
+    persistentEvidence = [];
+    renderPersistentWorkflow();
+
     selectedPdfDocuments.clear();
     editorPdfRecords = [];
 
@@ -753,6 +1251,7 @@ async function activateWorkspace(workspace) {
 
   if (activeWorkspace) {
     await runPdfAction(refreshPdfRegister);
+    await refreshPersistentWorkflow();
   }
 }
 
@@ -842,6 +1341,12 @@ $('auth-logout').addEventListener('click', async () => {
     authenticatedUser = null;
     availableWorkspaces = [];
     activeWorkspace = null;
+
+    workflowRefreshGeneration++;
+    persistentObligations = [];
+    persistentEvidence = [];
+    renderPersistentWorkflow();
+    $('workflow-status').textContent = 'Sign in to view workspace records.';
 
     selectedPdfDocuments.clear();
     editorPdfRecords = [];
@@ -5328,7 +5833,3 @@ initializeObligationEditor();
 initializeAuthentication();
 </script>
 </html>
-
-
-
-

@@ -549,7 +549,7 @@ if (process.argv.includes('--test')) {
         return response.end(bytes);
       }
 
-      if (request.method === 'GET' && request.url === '/') {
+      if (request.method === 'GET' && requestUrl.pathname === '/') {
         return send(200, readFileSync(pagePath, 'utf8'), 'text/html; charset=utf-8');
       }
       if (request.method === 'GET' && request.url === '/sample') return send(200, sample);

@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const {
   readSessionToken,
@@ -21,6 +21,7 @@ function createAccessHttpHandler(options = {}) {
     !serverAccess?.identityService ||
     !serverAccess?.accessService ||
     !serverAccess?.ownershipService ||
+    !serverAccess?.workflowService ||
     !pdfRepository ||
     !pdfContentRepository ||
     typeof review !== 'function' ||
@@ -154,11 +155,12 @@ function createAccessHttpHandler(options = {}) {
 
     try {
       if (
-        method === 'POST' &&
+        (method === 'POST' || method === 'PATCH') &&
         (pathname === '/api/login' ||
          pathname === '/api/logout' ||
          pathname === '/pdf/import' ||
-         pathname === '/review')
+         pathname === '/review' ||
+         /^\/api\/(?:obligations|evidence)(?:\/|$)/.test(pathname))
       ) {
         requireSameOrigin(request);
       }
@@ -269,6 +271,145 @@ function createAccessHttpHandler(options = {}) {
         }), true;
       }
 
+      // Persistent obligation and evidence workflow API.
+      if (
+        pathname === '/api/obligations' ||
+        pathname.startsWith('/api/obligations/') ||
+        pathname === '/api/evidence' ||
+        pathname.startsWith('/api/evidence/')
+      ) {
+        const { user } = await requireSession(request);
+        const scope = getWorkspaceContext(url);
+        const workflow = serverAccess.workflowService;
+
+        const context = {
+          userId: user.id,
+          ...scope
+        };
+
+        const readRecordId = value => {
+          try {
+            return decodeURIComponent(value);
+          } catch {
+            const error = new Error('The record reference is invalid.');
+            error.statusCode = 400;
+            throw error;
+          }
+        };
+
+        const readWorkflowBody = async () => {
+          requireJsonContent(request);
+          const body = await readJson(request, 256 * 1024);
+
+          if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            const error = new Error('A JSON object is required.');
+            error.statusCode = 400;
+            throw error;
+          }
+
+          return body;
+        };
+
+        if (pathname === '/api/obligations') {
+          if (method === 'GET') {
+            const records = await workflow.listObligations(context);
+            return send(response, 200, records), true;
+          }
+
+          if (method === 'POST') {
+            const body = await readWorkflowBody();
+            const record = await workflow.createObligation({
+              ...body,
+              ...context
+            });
+            return send(response, 201, record), true;
+          }
+        }
+
+        const obligationMatch =
+          /^\/api\/obligations\/([^/]+)$/.exec(pathname);
+
+        if (obligationMatch) {
+          const id = readRecordId(obligationMatch[1]);
+
+          if (method === 'GET') {
+            const record = await workflow.getObligation({
+              ...context,
+              id
+            });
+
+            if (!record) {
+              return send(response, 404, {
+                error: 'Obligation not found in this workspace.'
+              }), true;
+            }
+
+            return send(response, 200, record), true;
+          }
+
+          if (method === 'PATCH') {
+            const body = await readWorkflowBody();
+            const record = await workflow.updateObligation({
+              ...body,
+              ...context,
+              id
+            });
+            return send(response, 200, record), true;
+          }
+        }
+
+        if (pathname === '/api/evidence') {
+          if (method === 'GET') {
+            const records = await workflow.listEvidence(context);
+            return send(response, 200, records), true;
+          }
+
+          if (method === 'POST') {
+            const body = await readWorkflowBody();
+            const record = await workflow.createEvidence({
+              ...body,
+              ...context
+            });
+            return send(response, 201, record), true;
+          }
+        }
+
+        const evidenceMatch =
+          /^\/api\/evidence\/([^/]+)(\/review)?$/.exec(pathname);
+
+        if (evidenceMatch) {
+          const id = readRecordId(evidenceMatch[1]);
+
+          if (evidenceMatch[2] === '/review' && method === 'POST') {
+            const body = await readWorkflowBody();
+            const record = await workflow.reviewEvidence({
+              ...body,
+              ...context,
+              id
+            });
+            return send(response, 200, record), true;
+          }
+
+          if (!evidenceMatch[2] && method === 'GET') {
+            const record = await workflow.getEvidence({
+              ...context,
+              id
+            });
+
+            if (!record) {
+              return send(response, 404, {
+                error: 'Evidence not found in this workspace.'
+              }), true;
+            }
+
+            return send(response, 200, record), true;
+          }
+        }
+
+        return send(response, 404, {
+          error: 'Unknown workflow route.'
+        }), true;
+      }
       if (pathname.startsWith('/api/')) {
         return send(response, 404, {
           error: 'Unknown API route.'
@@ -524,4 +665,3 @@ function createAccessHttpHandler(options = {}) {
 }
 
 module.exports = { createAccessHttpHandler };
-

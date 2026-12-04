@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const { IdentityAuthRepository } = require('./database/identity-auth-repository');
 const { IdentityAuthService } = require('./identity-auth-service');
@@ -7,6 +7,9 @@ const { OrganisationAccessService } = require('./organisation-access-service');
 const { SqlitePdfOwnershipRepository } = require('./database/sqlite-pdf-ownership-repository');
 const { PostgresPdfOwnershipRepository } = require('./database/postgres-pdf-ownership-repository');
 const { PdfOwnershipService } = require('./pdf-ownership-service');
+const { SqliteWorkflowRepository } = require('./database/sqlite-workflow-repository');
+const { PostgresWorkflowRepository } = require('./database/postgres-workflow-repository');
+const { WorkflowService } = require('./workflow-service');
 
 const SESSION_COOKIE = 'ced_session';
 
@@ -37,7 +40,12 @@ function createServerAccess({ driver, database }) {
       workspace_admin: [
         'pdf:read',
         'pdf:assign',
-        'review:run'
+        'review:run',
+        'obligation:read',
+        'obligation:manage',
+        'evidence:read',
+        'evidence:submit',
+        'evidence:review'
       ]
     }
   });
@@ -51,10 +59,20 @@ function createServerAccess({ driver, database }) {
     accessService
   });
 
+  const workflowRepository = driver === 'sqlite'
+    ? new SqliteWorkflowRepository(database)
+    : new PostgresWorkflowRepository(database);
+
+  const workflowService = new WorkflowService({
+    repository: workflowRepository,
+    accessService
+  });
+
   return Object.freeze({
     identityService,
     accessService,
-    ownershipService
+    ownershipService,
+    workflowService
   });
 }
 
