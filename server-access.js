@@ -10,6 +10,9 @@ const { PdfOwnershipService } = require('./pdf-ownership-service');
 const { SqliteWorkflowRepository } = require('./database/sqlite-workflow-repository');
 const { PostgresWorkflowRepository } = require('./database/postgres-workflow-repository');
 const { WorkflowService } = require('./workflow-service');
+const { SqliteAgreementRepository } = require('./database/sqlite-agreement-repository');
+const { PostgresAgreementRepository } = require('./database/postgres-agreement-repository');
+const { AgreementService } = require('./agreement-service');
 
 const SESSION_COOKIE = 'ced_session';
 
@@ -45,7 +48,9 @@ function createServerAccess({ driver, database }) {
         'obligation:manage',
         'evidence:read',
         'evidence:submit',
-        'evidence:review'
+        'evidence:review',
+        'agreement:read',
+        'agreement:manage'
       ]
     }
   });
@@ -68,11 +73,21 @@ function createServerAccess({ driver, database }) {
     accessService
   });
 
+  const agreementRepository = driver === 'sqlite'
+    ? new SqliteAgreementRepository(database)
+    : new PostgresAgreementRepository(database);
+
+  const agreementService = new AgreementService({
+    repository: agreementRepository,
+    accessService
+  });
+
   return Object.freeze({
     identityService,
     accessService,
     ownershipService,
-    workflowService
+    workflowService,
+    agreementService
   });
 }
 

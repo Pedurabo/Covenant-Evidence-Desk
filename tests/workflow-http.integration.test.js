@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -59,6 +59,24 @@ async function startTestServer() {
       },
       async reviewEvidence(input) {
         calls.push({ method: 'reviewEvidence', input });
+        return input;
+      }
+    },
+    agreementService: {
+      async listAgreements(input) {
+        calls.push({ method: 'listAgreements', input });
+        return [];
+      },
+      async getAgreement(input) {
+        calls.push({ method: 'getAgreement', input });
+        return { id: input.id, ...input };
+      },
+      async createAgreement(input) {
+        calls.push({ method: 'createAgreement', input });
+        return { id: 'agreement-1', ...input };
+      },
+      async updateAgreement(input) {
+        calls.push({ method: 'updateAgreement', input });
         return input;
       }
     }
@@ -260,5 +278,163 @@ test('evidence review uses the record ID from the route and authenticated contex
     assert.equal(call.input.workspaceId, 'workspace-1');
     assert.equal(call.input.status, 'verified');
     assert.equal(call.input.reviewNote, 'Evidence reviewed');
+  });
+});
+
+test('agreement routes reject requests without an authenticated session', async () => {
+  await withServer(async ({ baseUrl }) => {
+    const response = await fetch(
+      `${baseUrl}/api/agreements?organisationId=org-1&workspaceId=workspace-1`
+    );
+
+    assert.equal(response.status, 401);
+    assert.match((await response.json()).error, /authentication/i);
+  });
+});
+
+test('agreement routes require organisation and workspace context', async () => {
+  await withServer(async ({ baseUrl }) => {
+    const response = await fetch(`${baseUrl}/api/agreements`, {
+      headers: {
+        Cookie: `ced_session=${token}`
+      }
+    });
+
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /organisation and workspace/i);
+  });
+});
+
+test('agreement mutations reject requests from a different origin', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/agreements?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: `ced_session=${token}`,
+          Origin: 'http://untrusted.example',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          title: 'Test agreement'
+        })
+      }
+    );
+
+    assert.equal(response.status, 403);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test('agreement listing uses authenticated workspace context', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/agreements?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        headers: {
+          Cookie: `ced_session=${token}`
+        }
+      }
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), []);
+
+    const call = calls.find(item => item.method === 'listAgreements');
+    assert.ok(call);
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
+  });
+});
+
+test('agreement creation uses session identity and URL workspace scope', async () => {
+  await withServer(async ({ baseUrl, origin, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/agreements?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: `ced_session=${token}`,
+          Origin: origin,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          organisationId: 'spoofed-org',
+          workspaceId: 'spoofed-workspace',
+          userId: 'spoofed-user',
+          actorUserId: 'spoofed-actor',
+          title: 'Test agreement',
+          reference: 'AGR-001'
+        })
+      }
+    );
+
+    assert.equal(response.status, 201);
+
+    const call = calls.find(item => item.method === 'createAgreement');
+    assert.ok(call);
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
+    assert.equal(call.input.title, 'Test agreement');
+    assert.equal(call.input.reference, 'AGR-001');
+  });
+});
+
+test('agreement update uses route ID and authenticated workspace context', async () => {
+  await withServer(async ({ baseUrl, origin, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/agreements/agreement-1?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        method: 'PATCH',
+        headers: {
+          Cookie: `ced_session=${token}`,
+          Origin: origin,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          id: 'spoofed-agreement-id',
+          organisationId: 'spoofed-org',
+          workspaceId: 'spoofed-workspace',
+          userId: 'spoofed-user',
+          actorUserId: 'spoofed-actor',
+          title: 'Updated agreement'
+        })
+      }
+    );
+
+    assert.equal(response.status, 200);
+
+    const call = calls.find(item => item.method === 'updateAgreement');
+    assert.ok(call);
+    assert.equal(call.input.id, 'agreement-1');
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
+    assert.equal(call.input.title, 'Updated agreement');
+  });
+});
+
+test('agreement retrieval uses the route ID and workspace scope', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/agreements/agreement-1?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        headers: {
+          Cookie: `ced_session=${token}`
+        }
+      }
+    );
+
+    assert.equal(response.status, 200);
+
+    const call = calls.find(item => item.method === 'getAgreement');
+    assert.ok(call);
+    assert.equal(call.input.id, 'agreement-1');
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
   });
 });

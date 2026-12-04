@@ -22,6 +22,7 @@ function createAccessHttpHandler(options = {}) {
     !serverAccess?.accessService ||
     !serverAccess?.ownershipService ||
     !serverAccess?.workflowService ||
+    !serverAccess?.agreementService ||
     !pdfRepository ||
     !pdfContentRepository ||
     typeof review !== 'function' ||
@@ -160,7 +161,7 @@ function createAccessHttpHandler(options = {}) {
          pathname === '/api/logout' ||
          pathname === '/pdf/import' ||
          pathname === '/review' ||
-         /^\/api\/(?:obligations|evidence)(?:\/|$)/.test(pathname))
+         /^\/api\/(?:agreements|obligations|evidence)(?:\/|$)/.test(pathname))
       ) {
         requireSameOrigin(request);
       }
@@ -271,8 +272,10 @@ function createAccessHttpHandler(options = {}) {
         }), true;
       }
 
-      // Persistent obligation and evidence workflow API.
+      // Persistent agreement, obligation and evidence workflow API.
       if (
+        pathname === '/api/agreements' ||
+        pathname.startsWith('/api/agreements/') ||
         pathname === '/api/obligations' ||
         pathname.startsWith('/api/obligations/') ||
         pathname === '/api/evidence' ||
@@ -281,6 +284,7 @@ function createAccessHttpHandler(options = {}) {
         const { user } = await requireSession(request);
         const scope = getWorkspaceContext(url);
         const workflow = serverAccess.workflowService;
+        const agreements = serverAccess.agreementService;
 
         const context = {
           userId: user.id,
@@ -309,6 +313,54 @@ function createAccessHttpHandler(options = {}) {
 
           return body;
         };
+
+        if (pathname === '/api/agreements') {
+          if (method === 'GET') {
+            const records = await agreements.listAgreements(context);
+            return send(response, 200, records), true;
+          }
+
+          if (method === 'POST') {
+            const body = await readWorkflowBody();
+            const record = await agreements.createAgreement({
+              ...body,
+              ...context
+            });
+            return send(response, 201, record), true;
+          }
+        }
+
+        const agreementMatch =
+          /^\/api\/agreements\/([^/]+)$/.exec(pathname);
+
+        if (agreementMatch) {
+          const id = readRecordId(agreementMatch[1]);
+
+          if (method === 'GET') {
+            const record = await agreements.getAgreement({
+              ...context,
+              id
+            });
+
+            if (!record) {
+              return send(response, 404, {
+                error: 'Agreement not found in this workspace.'
+              }), true;
+            }
+
+            return send(response, 200, record), true;
+          }
+
+          if (method === 'PATCH') {
+            const body = await readWorkflowBody();
+            const record = await agreements.updateAgreement({
+              ...body,
+              ...context,
+              id
+            });
+            return send(response, 200, record), true;
+          }
+        }
 
         if (pathname === '/api/obligations') {
           if (method === 'GET') {

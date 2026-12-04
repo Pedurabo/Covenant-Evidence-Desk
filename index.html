@@ -693,11 +693,79 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
   </p>
 
   <div class="workflow-notice">
-    Saved obligations must reference an existing agreement. Agreement
-    management is not yet available in this interface, so obligation creation
-    is intentionally not offered here. Evidence can be submitted as a
-    description and optionally linked to an existing saved obligation.
-    Attaching a PDF as a document version is not yet supported by this workflow.
+    Agreements, obligations and evidence are saved within the selected workspace.
+    Evidence can be submitted as a description and optionally linked to an
+    existing obligation. PDF document-version attachments are not yet supported.
+  </div>
+
+  <div class="workflow-section">
+    <h3>Agreement register</h3>
+    <form id="workflow-agreement-form" class="workflow-form">
+      <div>
+        <label for="workflow-agreement-reference">Agreement reference (optional)</label>
+        <input id="workflow-agreement-reference" maxlength="200">
+      </div>
+      <div>
+        <label for="workflow-agreement-title">Agreement title</label>
+        <input id="workflow-agreement-title" maxlength="500" required>
+      </div>
+      <div>
+        <label for="workflow-agreement-status">Status</label>
+        <select id="workflow-agreement-status">
+          <option value="draft">Draft</option>
+          <option value="active">Active</option>
+          <option value="expired">Expired</option>
+          <option value="terminated">Terminated</option>
+          <option value="archived">Archived</option>
+        </select>
+      </div>
+      <div>
+        <label for="workflow-agreement-from">Effective from</label>
+        <input id="workflow-agreement-from" type="date">
+      </div>
+      <div>
+        <label for="workflow-agreement-to">Effective to</label>
+        <input id="workflow-agreement-to" type="date">
+      </div>
+      <button id="workflow-agreement-submit" type="submit">Save agreement</button>
+      <button id="workflow-agreement-cancel" type="button" hidden>Cancel editing</button>
+      <p id="workflow-agreement-form-status" class="workflow-feedback"
+         role="status" aria-live="polite"></p>
+    </form>
+    <div id="workflow-agreements" class="workflow-list">
+      <p class="workflow-muted">Sign in to view saved agreements.</p>
+    </div>
+  </div>
+
+  <div class="workflow-section">
+    <h3>Create obligation</h3>
+    <form id="workflow-obligation-form" class="workflow-form">
+      <div>
+        <label for="workflow-obligation-reference">Obligation reference</label>
+        <input id="workflow-obligation-reference" maxlength="200" required>
+      </div>
+      <div>
+        <label for="workflow-obligation-title">Title</label>
+        <input id="workflow-obligation-title" maxlength="500" required>
+      </div>
+      <div>
+        <label for="workflow-obligation-agreement">Agreement</label>
+        <select id="workflow-obligation-agreement" required>
+          <option value="">Select an agreement</option>
+        </select>
+      </div>
+      <div>
+        <label for="workflow-obligation-due">Due date (optional)</label>
+        <input id="workflow-obligation-due" type="date">
+      </div>
+      <div>
+        <label for="workflow-obligation-description">Description (optional)</label>
+        <textarea id="workflow-obligation-description" maxlength="5000"></textarea>
+      </div>
+      <button id="workflow-obligation-submit" type="submit">Save obligation</button>
+      <p id="workflow-obligation-form-status" class="workflow-feedback"
+         role="status" aria-live="polite"></p>
+    </form>
   </div>
 
   <p id="workflow-status" class="workflow-feedback" role="status"
@@ -914,6 +982,7 @@ function renderAuthenticationState() {
   }
 }
 
+let persistentAgreements = [];
 let persistentObligations = [];
 let persistentEvidence = [];
 let workflowRefreshGeneration = 0;
@@ -951,15 +1020,74 @@ function workflowNode(tag, className, text) {
 function renderPersistentWorkflow() {
   const obligationHost = $('workflow-obligations');
   const evidenceHost = $('workflow-evidence');
+  const agreementHost = $('workflow-agreements');
   const obligationSelect = $('workflow-evidence-obligation');
+  const agreementSelect = $('workflow-obligation-agreement');
 
   obligationHost.replaceChildren();
   evidenceHost.replaceChildren();
+  agreementHost.replaceChildren();
 
   obligationSelect.replaceChildren();
   const noLink = workflowNode('option', '', 'No obligation link');
   noLink.value = '';
   obligationSelect.appendChild(noLink);
+
+  agreementSelect.replaceChildren();
+  const chooseAgreement = workflowNode('option', '', 'Select an agreement');
+  chooseAgreement.value = '';
+  agreementSelect.appendChild(chooseAgreement);
+
+  for (const agreement of persistentAgreements) {
+    const option = workflowNode(
+      'option',
+      '',
+      `${agreement.reference || agreement.id} — ${agreement.title}`
+    );
+    option.value = agreement.id;
+    agreementSelect.appendChild(option);
+
+    const card = workflowNode('article', 'workflow-record');
+    card.appendChild(workflowNode(
+      'h4',
+      '',
+      `${agreement.reference || 'Unreferenced'}: ${agreement.title}`
+    ));
+    card.appendChild(workflowNode('p', '', `Status: ${agreement.status}`));
+
+    if (agreement.effectiveFrom) {
+      card.appendChild(workflowNode('p', '', `Effective from: ${agreement.effectiveFrom}`));
+    }
+    if (agreement.effectiveTo) {
+      card.appendChild(workflowNode('p', '', `Effective to: ${agreement.effectiveTo}`));
+    }
+
+    const editButton = workflowNode('button', '', 'Edit agreement');
+    editButton.type = 'button';
+    editButton.addEventListener('click', () => {
+      $('workflow-agreement-reference').value = agreement.reference || '';
+      $('workflow-agreement-title').value = agreement.title || '';
+      $('workflow-agreement-status').value = agreement.status || 'draft';
+      $('workflow-agreement-from').value = agreement.effectiveFrom || '';
+      $('workflow-agreement-to').value = agreement.effectiveTo || '';
+      $('workflow-agreement-form').dataset.editId = agreement.id;
+      $('workflow-agreement-submit').textContent = 'Update agreement';
+      $('workflow-agreement-cancel').hidden = false;
+      $('workflow-agreement-form-status').textContent =
+        `Editing ${agreement.reference || agreement.title}.`;
+      $('workflow-agreement-title').focus();
+    });
+    card.appendChild(editButton);
+    agreementHost.appendChild(card);
+  }
+
+  if (!persistentAgreements.length) {
+    agreementHost.appendChild(workflowNode(
+      'p',
+      'workflow-muted',
+      'No agreements are recorded in this workspace. Create an agreement before adding obligations.'
+    ));
+  }
 
   for (const obligation of persistentObligations) {
     const option = workflowNode(
@@ -984,10 +1112,17 @@ function renderPersistentWorkflow() {
     if (obligation.dueDate) {
       card.appendChild(workflowNode('p', '', `Due date: ${obligation.dueDate}`));
     }
+    const linkedAgreement = persistentAgreements.find(
+      item => item.id === obligation.agreementId
+    );
+    const agreementLabel = linkedAgreement
+      ? (linkedAgreement.reference || linkedAgreement.title)
+      : 'Linked agreement';
+
     card.appendChild(workflowNode(
       'p',
       'workflow-muted',
-      `Agreement reference: ${obligation.agreementId}`
+      `Agreement: ${agreementLabel}`
     ));
     obligationHost.appendChild(card);
   }
@@ -1122,8 +1257,10 @@ async function refreshPersistentWorkflow() {
   const requestedWorkspaceId = activeWorkspace?.workspaceId;
 
   if (!activeWorkspace || !authenticatedUser) {
+    persistentAgreements = [];
     persistentObligations = [];
     persistentEvidence = [];
+    resetAgreementForm();
     renderPersistentWorkflow();
     $('workflow-status').textContent =
       'Sign in and select a workspace to load its records.';
@@ -1133,6 +1270,7 @@ async function refreshPersistentWorkflow() {
   $('workflow-status').textContent = 'Loading workspace records...';
 
   const results = await Promise.allSettled([
+    requestWorkflowJson('/api/agreements'),
     requestWorkflowJson('/api/obligations'),
     requestWorkflowJson('/api/evidence')
   ]);
@@ -1150,29 +1288,39 @@ async function refreshPersistentWorkflow() {
 
   if (results[0].status === 'fulfilled') {
     if (!Array.isArray(results[0].value)) {
-      messages.push('The obligations response was invalid.');
+      messages.push('The agreements response was invalid.');
     } else {
-      persistentObligations = results[0].value;
+      persistentAgreements = results[0].value;
     }
   } else {
-    messages.push(`Obligations: ${results[0].reason.message}`);
+    messages.push(`Agreements: ${results[0].reason.message}`);
   }
 
   if (results[1].status === 'fulfilled') {
     if (!Array.isArray(results[1].value)) {
-      messages.push('The evidence response was invalid.');
+      messages.push('The obligations response was invalid.');
     } else {
-      persistentEvidence = results[1].value;
+      persistentObligations = results[1].value;
     }
   } else {
-    messages.push(`Evidence: ${results[1].reason.message}`);
+    messages.push(`Obligations: ${results[1].reason.message}`);
+  }
+
+  if (results[2].status === 'fulfilled') {
+    if (!Array.isArray(results[2].value)) {
+      messages.push('The evidence response was invalid.');
+    } else {
+      persistentEvidence = results[2].value;
+    }
+  } else {
+    messages.push(`Evidence: ${results[2].reason.message}`);
   }
 
   renderPersistentWorkflow();
 
   $('workflow-status').textContent = messages.length
     ? messages.join(' ')
-    : `Loaded ${persistentObligations.length} obligations and ${persistentEvidence.length} evidence records.`;
+    : `Loaded ${persistentAgreements.length} agreements, ${persistentObligations.length} obligations and ${persistentEvidence.length} evidence records.`;
 }
 
 $('workflow-refresh').addEventListener('click', async () => {
@@ -1224,6 +1372,113 @@ $('workflow-evidence-form').addEventListener('submit', async event => {
     button.disabled = false;
   }
 });
+function resetAgreementForm() {
+  const form = $('workflow-agreement-form');
+  form.reset();
+  delete form.dataset.editId;
+  $('workflow-agreement-submit').textContent = 'Save agreement';
+  $('workflow-agreement-cancel').hidden = true;
+  $('workflow-agreement-form-status').textContent = '';
+}
+
+$('workflow-agreement-cancel').addEventListener('click', resetAgreementForm);
+
+$('workflow-agreement-form').addEventListener('submit', async event => {
+  event.preventDefault();
+
+  const form = $('workflow-agreement-form');
+  const button = $('workflow-agreement-submit');
+  const editId = form.dataset.editId;
+  const reference = $('workflow-agreement-reference').value.trim();
+  const title = $('workflow-agreement-title').value.trim();
+  const effectiveFrom = $('workflow-agreement-from').value || null;
+  const effectiveTo = $('workflow-agreement-to').value || null;
+
+  if (!title) {
+    $('workflow-agreement-form-status').textContent = 'Enter an agreement title.';
+    return;
+  }
+
+  if (effectiveFrom && effectiveTo && effectiveTo < effectiveFrom) {
+    $('workflow-agreement-form-status').textContent =
+      'The effective-to date cannot be earlier than the effective-from date.';
+    return;
+  }
+
+  button.disabled = true;
+  $('workflow-agreement-form-status').textContent =
+    editId ? 'Updating agreement...' : 'Saving agreement...';
+
+  try {
+    const payload = {
+      reference: reference || null,
+      title,
+      status: $('workflow-agreement-status').value,
+      effectiveFrom,
+      effectiveTo
+    };
+
+    await requestWorkflowJson(
+      editId
+        ? `/api/agreements/${encodeURIComponent(editId)}`
+        : '/api/agreements',
+      {
+        method: editId ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+
+    resetAgreementForm();
+    $('workflow-agreement-form-status').textContent =
+      editId ? 'Agreement updated.' : 'Agreement created.';
+    await refreshPersistentWorkflow();
+  } catch (error) {
+    $('workflow-agreement-form-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('workflow-obligation-form').addEventListener('submit', async event => {
+  event.preventDefault();
+
+  const button = $('workflow-obligation-submit');
+  const agreementId = $('workflow-obligation-agreement').value;
+  const reference = $('workflow-obligation-reference').value.trim();
+  const title = $('workflow-obligation-title').value.trim();
+
+  if (!agreementId || !reference || !title) {
+    $('workflow-obligation-form-status').textContent =
+      'Enter an obligation reference and title, and select an agreement.';
+    return;
+  }
+
+  button.disabled = true;
+  $('workflow-obligation-form-status').textContent = 'Saving obligation...';
+
+  try {
+    await requestWorkflowJson('/api/obligations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agreementId,
+        reference,
+        title,
+        dueDate: $('workflow-obligation-due').value || null,
+        description: $('workflow-obligation-description').value.trim() || null
+      })
+    });
+
+    $('workflow-obligation-form').reset();
+    $('workflow-obligation-form-status').textContent = 'Obligation created.';
+    await refreshPersistentWorkflow();
+  } catch (error) {
+    $('workflow-obligation-form-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 async function activateWorkspace(workspace) {
   const changed =
     activeWorkspace?.organisationId !== workspace?.organisationId ||
@@ -1233,8 +1488,10 @@ async function activateWorkspace(workspace) {
 
   if (changed) {
     workflowRefreshGeneration++;
+    persistentAgreements = [];
     persistentObligations = [];
     persistentEvidence = [];
+    resetAgreementForm();
     renderPersistentWorkflow();
 
     selectedPdfDocuments.clear();
@@ -1343,8 +1600,10 @@ $('auth-logout').addEventListener('click', async () => {
     activeWorkspace = null;
 
     workflowRefreshGeneration++;
+    persistentAgreements = [];
     persistentObligations = [];
     persistentEvidence = [];
+    resetAgreementForm();
     renderPersistentWorkflow();
     $('workflow-status').textContent = 'Sign in to view workspace records.';
 
