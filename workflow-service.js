@@ -45,6 +45,7 @@ class WorkflowService {
 
     this.repository = options.repository;
     this.accessService = options.accessService;
+    this.documentService = options.documentService || null;
   }
 
   async authorize(input, permission) {
@@ -118,6 +119,32 @@ class WorkflowService {
   async createEvidence(input) {
     await this.authorize(input, 'evidence:submit');
 
+    if (input.documentVersionId) {
+      if (!this.documentService ||
+          typeof this.documentService.getVersion !== 'function') {
+        const error = new Error(
+          'Document version validation is unavailable.'
+        );
+        error.statusCode = 503;
+        throw error;
+      }
+
+      const version = await this.documentService.getVersion({
+        userId: input.userId,
+        organisationId: input.organisationId,
+        workspaceId: input.workspaceId,
+        id: input.documentVersionId
+      });
+
+      if (!version) {
+        const error = new Error(
+          'The document version was not found in this workspace.'
+        );
+        error.statusCode = 404;
+        throw error;
+      }
+    }
+
     return this.repository.createEvidence({
       ...input,
       actorUserId: input.userId
@@ -153,3 +180,4 @@ class WorkflowService {
 }
 
 module.exports = { WorkflowService };
+

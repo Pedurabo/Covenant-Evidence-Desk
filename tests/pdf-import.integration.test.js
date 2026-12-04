@@ -1,11 +1,11 @@
-﻿const test = require('node:test');
+const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
 const serverPath = path.join(root, 'server.js');
@@ -129,6 +129,42 @@ test(
     const expectedHash = sha256(originalPdf);
     const origin = `http://127.0.0.1:${port}`;
 
+    const testEmail = `pdf-import-${process.pid}@example.test`;
+    const testPassword = crypto.randomBytes(32).toString('base64url');
+
+    const bootstrapOutput = execFileSync(
+      process.execPath,
+      [path.join(root, 'bootstrap-admin.js')],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          LOCALAPPDATA: temporaryRoot,
+          CED_DATABASE_DRIVER: 'sqlite',
+          CED_BOOTSTRAP_ORGANISATION: 'PDF Import Integration Test',
+          CED_BOOTSTRAP_WORKSPACE: 'PDF Import Test Workspace',
+          CED_BOOTSTRAP_DISPLAY_NAME: 'PDF Import Test Administrator',
+          CED_BOOTSTRAP_EMAIL: testEmail,
+          CED_BOOTSTRAP_PASSWORD: testPassword
+        },
+        stdio: ['ignore', 'pipe', 'pipe']
+      }
+    );
+
+    const organisationId =
+      bootstrapOutput.match(/^Organisation ID: ([\w-]+)$/m)?.[1];
+
+    const workspaceId =
+      bootstrapOutput.match(/^Workspace ID: ([\w-]+)$/m)?.[1];
+
+    assert.ok(organisationId, 'Test administrator organisation was not created');
+    assert.ok(workspaceId, 'Test administrator workspace was not created');
+
+    const workspaceQuery =
+      `organisationId=${encodeURIComponent(organisationId)}` +
+      `&workspaceId=${encodeURIComponent(workspaceId)}`;
+
     let running;
 
     try {
@@ -138,14 +174,48 @@ test(
 
       console.log('PASS: Isolated server started');
 
+      console.log('\n=== AUTHENTICATE TEST ADMINISTRATOR ===');
+
+      const login = await fetch(`${origin}/api/login`, {
+        method: 'POST',
+        headers: {
+          Origin: origin,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          email: testEmail,
+          password: testPassword
+        })
+      });
+
+      const loginBody = await login.json();
+
+      assert.equal(
+        login.status,
+        200,
+        `Test administrator login failed: ${JSON.stringify(loginBody)}`
+      );
+
+      const setCookie = login.headers.get('set-cookie') || '';
+      const sessionCookie = setCookie.match(/ced_session=([^;]+)/)?.[1];
+
+      assert.ok(sessionCookie, 'Login did not return a session cookie');
+
+      const authenticatedHeaders = {
+        Cookie: `ced_session=${sessionCookie}`
+      };
+
+      console.log('PASS: Test administrator authenticated');
+
       console.log('\n=== IMPORT THROUGH HTTP ENDPOINT ===');
 
       const imported = await fetch(
-        `${origin}/pdf/import`,
+        `${origin}/pdf/import?${workspaceQuery}`,
         {
           method: 'POST',
           headers: {
             Origin: origin,
+            ...authenticatedHeaders,
             'Content-Type': 'application/pdf',
             'X-Document-Name': encodeURIComponent(
               'facility-original.pdf'
@@ -186,7 +256,8 @@ test(
       console.log('\n=== VERIFY RECOVERED DOCUMENT ===');
 
       const listing = await fetch(
-        `${origin}/pdf/documents`
+        `${origin}/pdf/documents?${workspaceQuery}`,
+        { headers: authenticatedHeaders }
       );
 
       assert.equal(listing.status, 200);
@@ -201,7 +272,8 @@ test(
       console.log('PASS: Imported document recovered in register');
 
       const original = await fetch(
-        `${origin}/pdf/documents/${expectedHash}/original`
+        `${origin}/pdf/documents/${expectedHash}/original?${workspaceQuery}`,
+        { headers: authenticatedHeaders }
       );
 
       assert.equal(

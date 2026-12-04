@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -27,6 +27,28 @@ async function startTestServer() {
       async list() { return []; },
       async get() { return null; },
       async assign() {}
+    },
+    documentService: {
+      async listDocuments(input) {
+        calls.push({ method: 'listDocuments', input });
+        return [];
+      },
+      async createDocument(input) {
+        calls.push({ method: 'createDocument', input });
+        return { id: 'document-1', ...input };
+      },
+      async getDocument(input) {
+        calls.push({ method: 'getDocument', input });
+        return { id: input.id, versions: [], ...input };
+      },
+      async createVersion(input) {
+        calls.push({ method: 'createVersion', input });
+        return { id: 'version-1', ...input };
+      },
+      async getVersion(input) {
+        calls.push({ method: 'getVersion', input });
+        return { id: input.id, ...input };
+      }
     },
     workflowService: {
       async listObligations(input) {
@@ -436,5 +458,189 @@ test('agreement retrieval uses the route ID and workspace scope', async () => {
     assert.equal(call.input.userId, 'authenticated-user');
     assert.equal(call.input.organisationId, 'org-1');
     assert.equal(call.input.workspaceId, 'workspace-1');
+  });
+});
+
+
+test('document routes reject requests without an authenticated session', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/documents?organisationId=org-1&workspaceId=workspace-1`
+    );
+
+    assert.equal(response.status, 401);
+    assert.match((await response.json()).error, /authentication/i);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test('document listing uses authenticated workspace context', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/documents?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        headers: {
+          Cookie: `ced_session=${token}`
+        }
+      }
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), []);
+
+    const call = calls.find(item => item.method === 'listDocuments');
+    assert.ok(call);
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
+  });
+});
+
+test('document creation uses authenticated identity and workspace scope', async () => {
+  await withServer(async ({ baseUrl, origin, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/documents?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: `ced_session=${token}`,
+          Origin: origin,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          userId: 'spoofed-user',
+          actorUserId: 'spoofed-actor',
+          organisationId: 'spoofed-org',
+          workspaceId: 'spoofed-workspace',
+          title: 'Imported agreement',
+          sha256: 'a'.repeat(64)
+        })
+      }
+    );
+
+    assert.equal(response.status, 201);
+
+    const call = calls.find(item => item.method === 'createDocument');
+    assert.ok(call);
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
+    assert.equal(call.input.title, 'Imported agreement');
+    assert.equal(call.input.sha256, 'a'.repeat(64));
+  });
+});
+
+test('document mutations reject requests from a different origin', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/documents?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: `ced_session=${token}`,
+          Origin: 'http://untrusted.example',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          title: 'Rejected document',
+          sha256: 'b'.repeat(64)
+        })
+      }
+    );
+
+    assert.equal(response.status, 403);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test('document version creation uses route document ID and authenticated scope', async () => {
+  await withServer(async ({ baseUrl, origin, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/documents/document-1/versions?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: `ced_session=${token}`,
+          Origin: origin,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          documentId: 'spoofed-document',
+          userId: 'spoofed-user',
+          actorUserId: 'spoofed-actor',
+          organisationId: 'spoofed-org',
+          workspaceId: 'spoofed-workspace',
+          sha256: 'c'.repeat(64)
+        })
+      }
+    );
+
+    assert.equal(response.status, 201);
+
+    const call = calls.find(item => item.method === 'createVersion');
+    assert.ok(call);
+    assert.equal(call.input.documentId, 'document-1');
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
+    assert.equal(call.input.sha256, 'c'.repeat(64));
+  });
+});
+
+test('document retrieval uses route ID and authenticated workspace scope', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/documents/document-1?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        headers: {
+          Cookie: `ced_session=${token}`
+        }
+      }
+    );
+
+    assert.equal(response.status, 200);
+
+    const call = calls.find(item => item.method === 'getDocument');
+    assert.ok(call);
+    assert.equal(call.input.id, 'document-1');
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
+  });
+});
+
+test('document version retrieval uses route ID and authenticated workspace scope', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(
+      `${baseUrl}/api/document-versions/version-1?organisationId=org-1&workspaceId=workspace-1`,
+      {
+        headers: {
+          Cookie: `ced_session=${token}`
+        }
+      }
+    );
+
+    assert.equal(response.status, 200);
+
+    const call = calls.find(item => item.method === 'getVersion');
+    assert.ok(call);
+    assert.equal(call.input.id, 'version-1');
+    assert.equal(call.input.userId, 'authenticated-user');
+    assert.equal(call.input.organisationId, 'org-1');
+    assert.equal(call.input.workspaceId, 'workspace-1');
+  });
+});
+
+test('document routes require organisation and workspace context', async () => {
+  await withServer(async ({ baseUrl, calls }) => {
+    const response = await fetch(`${baseUrl}/api/documents`, {
+      headers: {
+        Cookie: `ced_session=${token}`
+      }
+    });
+
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /organisation and workspace/i);
+    assert.equal(calls.length, 0);
   });
 });

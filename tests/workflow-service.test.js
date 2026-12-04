@@ -57,8 +57,21 @@ function createHarness(options = {}) {
     }
   };
 
+  const documentService = options.documentService || {
+    getVersion: async input => {
+      calls.push(['getVersion', input]);
+      return options.documentVersion === null
+        ? null
+        : { id: input.id };
+    }
+  };
+
   return {
-    service: new WorkflowService({ repository, accessService }),
+    service: new WorkflowService({
+      repository,
+      accessService,
+      documentService
+    }),
     calls
   };
 }
@@ -202,3 +215,77 @@ test('returns not found when evidence is outside the requested workspace', async
     false
   );
 });
+test('validates an attached document version before creating evidence', async () => {
+  const { service, calls } = createHarness();
+
+  await service.createEvidence({
+    ...scope,
+    documentVersionId: 'version-1',
+    evidenceType: 'document',
+    description: 'Signed agreement'
+  });
+
+  const versionCall = calls.find(call => call[0] === 'getVersion');
+  const evidenceCall = calls.find(call => call[0] === 'createEvidence');
+
+  assert.deepEqual(versionCall[1], {
+    userId: scope.userId,
+    organisationId: scope.organisationId,
+    workspaceId: scope.workspaceId,
+    id: 'version-1'
+  });
+  assert.ok(
+    calls.findIndex(call => call[0] === 'getVersion') <
+    calls.findIndex(call => call[0] === 'createEvidence')
+  );
+  assert.equal(evidenceCall[1].actorUserId, scope.userId);
+});
+
+test('rejects evidence when its document version is absent from the workspace', async () => {
+  const { service, calls } = createHarness({
+    documentVersion: null
+  });
+
+  await assert.rejects(
+    service.createEvidence({
+      ...scope,
+      documentVersionId: 'missing-version',
+      description: 'Supporting evidence'
+    }),
+    error => error.statusCode === 404
+  );
+
+  assert.equal(
+    calls.filter(call => call[0] === 'createEvidence').length,
+    0
+  );
+});
+
+test('fails closed when a document version is supplied without a document service', async () => {
+  const repository = {
+    getObligation: async () => null,
+    listObligations: async () => [],
+    createObligation: async input => input,
+    updateObligation: async input => input,
+    getEvidence: async () => null,
+    listEvidence: async () => [],
+    createEvidence: async input => input,
+    reviewEvidence: async input => input
+  };
+
+  const accessService = {
+    authorizeWorkspace: async () => ({ allowed: true })
+  };
+
+  const service = new WorkflowService({ repository, accessService });
+
+  await assert.rejects(
+    service.createEvidence({
+      ...scope,
+      documentVersionId: 'version-1',
+      description: 'Supporting evidence'
+    }),
+    error => error.statusCode === 503
+  );
+});
+

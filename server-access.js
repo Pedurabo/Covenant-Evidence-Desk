@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const { IdentityAuthRepository } = require('./database/identity-auth-repository');
 const { IdentityAuthService } = require('./identity-auth-service');
@@ -13,6 +13,9 @@ const { WorkflowService } = require('./workflow-service');
 const { SqliteAgreementRepository } = require('./database/sqlite-agreement-repository');
 const { PostgresAgreementRepository } = require('./database/postgres-agreement-repository');
 const { AgreementService } = require('./agreement-service');
+const { SqliteDocumentRepository } = require('./database/sqlite-document-repository');
+const { PostgresDocumentRepository } = require('./database/postgres-document-repository');
+const { DocumentService } = require('./document-service');
 
 const SESSION_COOKIE = 'ced_session';
 
@@ -50,7 +53,9 @@ function createServerAccess({ driver, database }) {
         'evidence:submit',
         'evidence:review',
         'agreement:read',
-        'agreement:manage'
+        'agreement:manage',
+        'document:read',
+        'document:manage'
       ]
     }
   });
@@ -68,10 +73,7 @@ function createServerAccess({ driver, database }) {
     ? new SqliteWorkflowRepository(database)
     : new PostgresWorkflowRepository(database);
 
-  const workflowService = new WorkflowService({
-    repository: workflowRepository,
-    accessService
-  });
+
 
   const agreementRepository = driver === 'sqlite'
     ? new SqliteAgreementRepository(database)
@@ -82,12 +84,29 @@ function createServerAccess({ driver, database }) {
     accessService
   });
 
+  const documentRepository = driver === 'sqlite'
+    ? new SqliteDocumentRepository(database)
+    : new PostgresDocumentRepository(database);
+
+  const documentService = new DocumentService({
+    repository: documentRepository,
+    accessService,
+    ownershipService
+  });
+
+  const workflowService = new WorkflowService({
+    repository: workflowRepository,
+    accessService,
+    documentService
+  });
+
   return Object.freeze({
     identityService,
     accessService,
     ownershipService,
     workflowService,
-    agreementService
+    agreementService,
+    documentService
   });
 }
 

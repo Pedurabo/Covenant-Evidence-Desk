@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const {
   readSessionToken,
@@ -23,6 +23,7 @@ function createAccessHttpHandler(options = {}) {
     !serverAccess?.ownershipService ||
     !serverAccess?.workflowService ||
     !serverAccess?.agreementService ||
+    !serverAccess?.documentService ||
     !pdfRepository ||
     !pdfContentRepository ||
     typeof review !== 'function' ||
@@ -161,7 +162,7 @@ function createAccessHttpHandler(options = {}) {
          pathname === '/api/logout' ||
          pathname === '/pdf/import' ||
          pathname === '/review' ||
-         /^\/api\/(?:agreements|obligations|evidence)(?:\/|$)/.test(pathname))
+         /^\/api\/(?:agreements|obligations|evidence|documents|document-versions)(?:\/|$)/.test(pathname))
       ) {
         requireSameOrigin(request);
       }
@@ -272,6 +273,116 @@ function createAccessHttpHandler(options = {}) {
         }), true;
       }
 
+      // Workspace-scoped document and document-version API.
+      if (
+        pathname === '/api/documents' ||
+        pathname.startsWith('/api/documents/') ||
+        pathname.startsWith('/api/document-versions/')
+      ) {
+        const { user } = await requireSession(request);
+        const scope = getWorkspaceContext(url);
+        const documents = serverAccess.documentService;
+
+        const context = {
+          userId: user.id,
+          ...scope
+        };
+
+        const readDocumentBody = async () => {
+          requireJsonContent(request);
+          const body = await readJson(request, 256 * 1024);
+
+          if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            const error = new Error('A JSON object is required.');
+            error.statusCode = 400;
+            throw error;
+          }
+
+          return body;
+        };
+
+        const readDocumentId = value => {
+          try {
+            return decodeURIComponent(value);
+          } catch {
+            const error = new Error('The document reference is invalid.');
+            error.statusCode = 400;
+            throw error;
+          }
+        };
+
+        if (pathname === '/api/documents') {
+          if (method === 'GET') {
+            const records = await documents.listDocuments(context);
+            return send(response, 200, records), true;
+          }
+
+          if (method === 'POST') {
+            const body = await readDocumentBody();
+            const record = await documents.createDocument({
+              ...body,
+              ...context
+            });
+            return send(response, 201, record), true;
+          }
+        }
+
+        const versionMatch =
+          /^\/api\/documents\/([^/]+)\/versions$/.exec(pathname);
+
+        if (versionMatch && method === 'POST') {
+          const documentId = readDocumentId(versionMatch[1]);
+          const body = await readDocumentBody();
+          const record = await documents.createVersion({
+            ...body,
+            ...context,
+            documentId
+          });
+          return send(response, 201, record), true;
+        }
+
+        const documentMatch =
+          /^\/api\/documents\/([^/]+)$/.exec(pathname);
+
+        if (documentMatch && method === 'GET') {
+          const id = readDocumentId(documentMatch[1]);
+          const record = await documents.getDocument({
+            ...context,
+            id
+          });
+
+          if (!record) {
+            return send(response, 404, {
+              error: 'Document not found in this workspace.'
+            }), true;
+          }
+
+          return send(response, 200, record), true;
+        }
+
+        const versionRecordMatch =
+          /^\/api\/document-versions\/([^/]+)$/.exec(pathname);
+
+        if (versionRecordMatch && method === 'GET') {
+          const id = readDocumentId(versionRecordMatch[1]);
+          const record = await documents.getVersion({
+            ...context,
+            id
+          });
+
+          if (!record) {
+            return send(response, 404, {
+              error: 'Document version not found in this workspace.'
+            }), true;
+          }
+
+          return send(response, 200, record), true;
+        }
+
+        return send(response, 404, {
+          error: 'Unknown document route.'
+        }), true;
+      }
       // Persistent agreement, obligation and evidence workflow API.
       if (
         pathname === '/api/agreements' ||
@@ -717,3 +828,4 @@ function createAccessHttpHandler(options = {}) {
 }
 
 module.exports = { createAccessHttpHandler };
+

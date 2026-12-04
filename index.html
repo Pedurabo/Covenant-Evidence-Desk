@@ -695,7 +695,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
   <div class="workflow-notice">
     Agreements, obligations and evidence are saved within the selected workspace.
     Evidence can be submitted as a description and optionally linked to an
-    existing obligation. PDF document-version attachments are not yet supported.
+    existing obligation and an existing saved PDF document version.
   </div>
 
   <div class="workflow-section">
@@ -783,6 +783,36 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
   </div>
 
   <div class="workflow-section">
+  <h3>Workspace document register</h3>
+  <p>Import a PDF using the existing PDF import control, then register its SHA-256 fingerprint here.</p>
+  <form id="workflow-document-form" class="workflow-form">
+    <div>
+      <label for="workflow-document-title">Document title</label>
+      <input id="workflow-document-title" maxlength="500" required placeholder="Enter a descriptive title">
+    </div>
+    <div>
+      <label for="workflow-document-sha256">Imported PDF SHA-256 fingerprint</label>
+      <input id="workflow-document-sha256" maxlength="64" minlength="64" required pattern="[a-fA-F0-9]{64}" placeholder="Paste the fingerprint from PDF import">
+    </div>
+    <button id="workflow-document-submit" type="submit">Register document</button>
+    <p id="workflow-document-status" class="workflow-feedback" role="status" aria-live="polite"></p>
+  </form>
+  <h4>Add a version to an existing document</h4>
+  <form id="workflow-version-form" class="workflow-form">
+    <div>
+      <label for="workflow-version-document">Existing document</label>
+      <select id="workflow-version-document" required><option value="">Select a document</option></select>
+    </div>
+    <div>
+      <label for="workflow-version-sha256">Imported PDF SHA-256 fingerprint</label>
+      <input id="workflow-version-sha256" maxlength="64" minlength="64" required pattern="[a-fA-F0-9]{64}" placeholder="Paste the new PDF fingerprint">
+    </div>
+    <button id="workflow-version-submit" type="submit">Add document version</button>
+    <p id="workflow-version-status" class="workflow-feedback" role="status" aria-live="polite"></p>
+  </form>
+  <div id="workflow-documents" aria-live="polite"></div>
+</div>
+<div class="workflow-section">
     <h3>Submit evidence</h3>
     <form id="workflow-evidence-form" class="workflow-form">
       <div>
@@ -796,7 +826,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
           <option value="">No obligation link</option>
         </select>
       </div>
-      <div>
+          <div>
+      <label for="workflow-evidence-version">Attach saved document version (optional)</label>
+      <select id="workflow-evidence-version"><option value="">No document attachment</option></select>
+    </div>
+<div>
         <label for="workflow-evidence-description">Evidence description</label>
         <textarea id="workflow-evidence-description"
                   maxlength="5000"
@@ -985,6 +1019,7 @@ function renderAuthenticationState() {
 let persistentAgreements = [];
 let persistentObligations = [];
 let persistentEvidence = [];
+let persistentDocuments = [];
 let workflowRefreshGeneration = 0;
 
 async function requestWorkflowJson(path, options = {}) {
@@ -1250,6 +1285,49 @@ function renderPersistentWorkflow() {
   }
 }
 
+function renderPersistentDocuments() {
+  const host = $('workflow-documents');
+  const documentSelect = $('workflow-version-document');
+  const versionSelect = $('workflow-evidence-version');
+  if (!host || !documentSelect || !versionSelect) return;
+  const previousDocumentId = documentSelect.value;
+  const previousVersionId = versionSelect.value;
+  host.replaceChildren();
+  documentSelect.replaceChildren();
+  versionSelect.replaceChildren();
+  const chooseDocument = workflowNode('option', '', 'Select a document');
+  chooseDocument.value = '';
+  documentSelect.appendChild(chooseDocument);
+  const noVersion = workflowNode('option', '', 'No document attachment');
+  noVersion.value = '';
+  versionSelect.appendChild(noVersion);
+  for (const documentRecord of persistentDocuments) {
+    const documentOption = workflowNode('option', '', documentRecord.title);
+    documentOption.value = documentRecord.id;
+    documentSelect.appendChild(documentOption);
+    const card = workflowNode('article', 'workflow-record');
+    card.appendChild(workflowNode('h4', '', documentRecord.title));
+    card.appendChild(workflowNode('p', '', 'Status: ' + documentRecord.status));
+    const versions = Array.isArray(documentRecord.versions) ? documentRecord.versions : [];
+    card.appendChild(workflowNode('p', '', 'Versions: ' + versions.length));
+    for (const version of versions) {
+      const label = 'Version ' + version.versionNumber + ' ? ' + version.originalFilename;
+      const option = workflowNode('option', '', documentRecord.title + ' ? ' + label);
+      option.value = version.id;
+      versionSelect.appendChild(option);
+      card.appendChild(workflowNode('p', '', label));
+      card.appendChild(workflowNode('p', '', 'SHA-256: ' + version.sha256));
+      card.appendChild(workflowNode('p', '', 'Imported: ' + version.importedAt));
+    }
+    host.appendChild(card);
+  }
+  if (previousDocumentId && Array.from(documentSelect.options).some(option => option.value === previousDocumentId)) {
+    documentSelect.value = previousDocumentId;
+  }
+  if (previousVersionId && Array.from(versionSelect.options).some(option => option.value === previousVersionId)) {
+    versionSelect.value = previousVersionId;
+  }
+}
 async function refreshPersistentWorkflow() {
   const generation = ++workflowRefreshGeneration;
   const requestedUserId = authenticatedUser?.id;
@@ -1260,8 +1338,10 @@ async function refreshPersistentWorkflow() {
     persistentAgreements = [];
     persistentObligations = [];
     persistentEvidence = [];
+    persistentDocuments = [];
     resetAgreementForm();
     renderPersistentWorkflow();
+    renderPersistentDocuments();
     $('workflow-status').textContent =
       'Sign in and select a workspace to load its records.';
     return;
@@ -1272,7 +1352,8 @@ async function refreshPersistentWorkflow() {
   const results = await Promise.allSettled([
     requestWorkflowJson('/api/agreements'),
     requestWorkflowJson('/api/obligations'),
-    requestWorkflowJson('/api/evidence')
+    requestWorkflowJson('/api/evidence'),
+    requestWorkflowJson('/api/documents')
   ]);
 
   if (
@@ -1316,11 +1397,23 @@ async function refreshPersistentWorkflow() {
     messages.push(`Evidence: ${results[2].reason.message}`);
   }
 
+  if (results[3].status === 'fulfilled') {
+    if (!Array.isArray(results[3].value)) {
+      persistentDocuments = [];
+      messages.push('The documents response was invalid.');
+    } else {
+      persistentDocuments = results[3].value;
+    }
+  } else {
+    persistentDocuments = [];
+    messages.push('Documents: ' + results[3].reason.message);
+  }
   renderPersistentWorkflow();
+  renderPersistentDocuments();
 
   $('workflow-status').textContent = messages.length
     ? messages.join(' ')
-    : `Loaded ${persistentAgreements.length} agreements, ${persistentObligations.length} obligations and ${persistentEvidence.length} evidence records.`;
+    : `Loaded ${persistentAgreements.length} agreements, ${persistentObligations.length} obligations, ${persistentEvidence.length} evidence records and ${persistentDocuments.length} documents.`;
 }
 
 $('workflow-refresh').addEventListener('click', async () => {
@@ -1335,6 +1428,60 @@ $('workflow-refresh').addEventListener('click', async () => {
   }
 });
 
+$('workflow-document-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('workflow-document-submit');
+  const title = $('workflow-document-title').value.trim();
+  const sha256 = $('workflow-document-sha256').value.trim().toLowerCase();
+  if (!title || !/^[a-f0-9]{64}$/.test(sha256)) {
+    $('workflow-document-status').textContent = 'Enter a title and a valid 64-character SHA-256 fingerprint.';
+    return;
+  }
+  button.disabled = true;
+  $('workflow-document-status').textContent = 'Registering document...';
+  try {
+    await requestWorkflowJson('/api/documents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: title, sha256: sha256 })
+    });
+    $('workflow-document-title').value = '';
+    $('workflow-document-sha256').value = '';
+    $('workflow-document-status').textContent = 'Document registered successfully.';
+    await refreshPersistentWorkflow();
+  } catch (error) {
+    $('workflow-document-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('workflow-version-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('workflow-version-submit');
+  const documentId = $('workflow-version-document').value;
+  const sha256 = $('workflow-version-sha256').value.trim().toLowerCase();
+  if (!documentId || !/^[a-f0-9]{64}$/.test(sha256)) {
+    $('workflow-version-status').textContent = 'Select a document and enter a valid 64-character SHA-256 fingerprint.';
+    return;
+  }
+  button.disabled = true;
+  $('workflow-version-status').textContent = 'Adding document version...';
+  try {
+    await requestWorkflowJson('/api/documents/' + encodeURIComponent(documentId) + '/versions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sha256: sha256 })
+    });
+    $('workflow-version-sha256').value = '';
+    $('workflow-version-status').textContent = 'Document version added successfully.';
+    await refreshPersistentWorkflow();
+  } catch (error) {
+    $('workflow-version-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 $('workflow-evidence-form').addEventListener('submit', async event => {
   event.preventDefault();
 
@@ -1342,6 +1489,7 @@ $('workflow-evidence-form').addEventListener('submit', async event => {
   const description = $('workflow-evidence-description').value.trim();
   const evidenceType = $('workflow-evidence-type').value.trim();
   const obligationId = $('workflow-evidence-obligation').value || null;
+  const documentVersionId = $('workflow-evidence-version').value || null;
 
   if (!description || !evidenceType) {
     $('workflow-submit-status').textContent =
@@ -1359,7 +1507,8 @@ $('workflow-evidence-form').addEventListener('submit', async event => {
       body: JSON.stringify({
         evidenceType,
         description,
-        obligationId
+        obligationId,
+        documentVersionId
       })
     });
 
@@ -1491,6 +1640,7 @@ async function activateWorkspace(workspace) {
     persistentAgreements = [];
     persistentObligations = [];
     persistentEvidence = [];
+    persistentDocuments = [];
     resetAgreementForm();
     renderPersistentWorkflow();
 
@@ -1603,6 +1753,7 @@ $('auth-logout').addEventListener('click', async () => {
     persistentAgreements = [];
     persistentObligations = [];
     persistentEvidence = [];
+    persistentDocuments = [];
     resetAgreementForm();
     renderPersistentWorkflow();
     $('workflow-status').textContent = 'Sign in to view workspace records.';
@@ -5682,6 +5833,37 @@ function validateIncomingTextDocuments(records) {
     }
 
     names.add(record.name);
+
+    const text = record.text.replace(/^\uFEFF/, '');
+    const pages = new Set();
+    let currentPage;
+
+    for (const line of text.split(/\r?\n/)) {
+      const marker = /^=== Page ([1-9]\d*) ===$/.exec(line);
+
+      if (marker) {
+        const page = Number(marker[1]);
+
+        if (!Number.isSafeInteger(page) || pages.has(page)) {
+          throw Error(
+            `${record.name} contains an invalid or duplicate page marker.`
+          );
+        }
+
+        pages.add(page);
+        currentPage = page;
+      } else if (currentPage === undefined && line.trim()) {
+        throw Error(
+          `${record.name} must start with a page marker such as === Page 1 ===.`
+        );
+      }
+    }
+
+    if (!pages.size) {
+      throw Error(
+        `${record.name} contains no page markers. Add markers such as === Page 1 ===.`
+      );
+    }
   }
 
   return structuredClone(records);
